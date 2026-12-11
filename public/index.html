@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>POS Cashier</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c1f24;--mut:#667085;--line:#e3e6eb;--acc:#0b6b4f;--err:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--ink:#eef0f3;--mut:#9aa4b2;--line:#2c323a;--acc:#35c28f;--err:#f97066}}
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.app{display:grid;grid-template-columns:1fr 360px;gap:16px;padding:16px;min-height:100vh}
+@media(max-width:800px){.app{grid-template-columns:1fr}}
+h2{margin:0 0 10px;font-size:15px;color:var(--mut);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.prod{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;text-align:left;cursor:pointer;color:var(--ink);font:inherit}
+.prod:hover{border-color:var(--acc)}.prod b{display:block}.prod span{color:var(--mut);font-size:14px}
+.cart{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;position:sticky;top:16px;align-self:start}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0}
+.qty button{width:28px;height:28px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.tot{border-top:1px solid var(--line);margin-top:8px;padding-top:8px;color:var(--mut);font-size:14px}
+.big{font-size:22px;font-weight:700;color:var(--ink)}
+input,select{width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;margin-top:6px}
+.btn{width:100%;margin-top:12px;padding:12px;border:0;border-radius:10px;background:var(--acc);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.msg{margin-top:10px;padding:10px;border-radius:8px;font-size:14px}.ok{background:rgba(11,107,79,.12)}.bad{background:rgba(180,35,24,.12);color:var(--err)}
+.hide{display:none}
+</style></head><body>
+<div class="app">
+  <div><h2>PRODUCTS</h2><div class="grid" id="grid"></div></div>
+  <div class="cart">
+    <h2>CURRENT SALE</h2>
+    <div id="lines"></div>
+    <div class="tot" id="tot"></div>
+    <label class="row" style="margin-top:8px"><span>Senior / PWD discount</span><input type="checkbox" id="sp" style="width:auto"></label>
+    <div id="spbox" class="hide">
+      <select id="spkind"><option value="senior">Senior citizen</option><option value="pwd">PWD</option></select>
+      <input id="spname" placeholder="Customer name"><input id="spid" placeholder="ID number">
+    </div>
+    <select id="method"><option value="cash">Cash</option><option value="gcash">GCash</option><option value="maya">Maya</option><option value="card">Card</option></select>
+    <input id="paid" type="number" step="0.01" placeholder="Amount tendered (₱)">
+    <button class="btn" id="charge" disabled>Charge</button>
+    <div id="msg"></div>
+  </div>
+</div>
+<script>
+const q=new URLSearchParams(location.search);
+const ctx={tenantId:q.get('tenantId'),terminalId:q.get('terminalId'),cashierId:q.get('cashierId')};
+const peso=c=>'₱'+(c/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const $=id=>document.getElementById(id);
+let products=[],cart=new Map(),quote=null;
+
+async function api(path,body){
+  const r=await fetch(path,body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:undefined);
+  const j=await r.json(); if(!r.ok) throw new Error(j.error||'Request failed'); return j;
+}
+function say(text,cls){$('msg').innerHTML=text?`<div class="msg ${cls}">${text}</div>`:''}
+
+async function init(){
+  if(!ctx.tenantId||!ctx.terminalId||!ctx.cashierId){say('Open this page with ?tenantId=...&terminalId=...&cashierId=... in the address.','bad');return}
+  products=await api('/products?tenantId='+ctx.tenantId);
+  $('grid').innerHTML=products.map(p=>`<button class="prod" data-id="${p.id}"><b>${p.name}</b><span>${peso(p.price_centavos)}</span></button>`).join('');
+  $('grid').onclick=e=>{const b=e.target.closest('.prod');if(b)add(b.dataset.id,1)};
+}
+function add(id,d){const n=(cart.get(id)||0)+d;n<=0?cart.delete(id):cart.set(id,n);refresh()}
+async function refresh(){
+  $('lines').innerHTML=[...cart].map(([id,n])=>{const p=products.find(x=>x.id===id);
+    return `<div class="row"><span>${p.name}</span><span class="qty"><button onclick="add('${id}',-1)">−</button> ${n} <button onclick="add('${id}',1)">+</button></span></div>`}).join('')||'<div class="row" style="color:var(--mut)">Tap a product to start</div>';
+  if(!cart.size){quote=null;$('tot').innerHTML='';sync();return}
+  try{
+    quote=await api('/quote',{tenantId:ctx.tenantId,seniorPwd:$('sp').checked,items:[...cart].map(([productId,qty])=>({productId,qty}))});
+    const t=quote;
+    $('tot').innerHTML=`<div class="row"><span>Vatable sales</span><span>${peso(t.vatableSales)}</span></div>
+      <div class="row"><span>VAT 12%</span><span>${peso(t.vatAmount)}</span></div>
+      <div class="row"><span>VAT-exempt sales</span><span>${peso(t.vatExemptSales)}</span></div>
+      ${t.discountTotal?`<div class="row"><span>Senior/PWD discount</span><span>−${peso(t.discountTotal)}</span></div>`:''}
+      <div class="row big"><span>Total</span><span>${peso(t.total)}</span></div>`;
+  }catch(e){say(e.message,'bad')}
+  sync();
+}
+function sync(){
+  const ok=quote&&Math.round(parseFloat($('paid').value||0)*100)>=quote.total&&(!$('sp').checked||($('spname').value&&$('spid').value));
+  $('charge').disabled=!ok;
+}
+$('sp').onchange=()=>{$('spbox').classList.toggle('hide',!$('sp').checked);refresh()};
+['paid','spname','spid'].forEach(id=>$(id).oninput=sync);
+
+$('charge').onclick=async()=>{
+  $('charge').disabled=true;
+  const body={...ctx,items:[...cart].map(([productId,qty])=>({productId,qty})),
+    payments:[{method:$('method').value,amountCentavos:Math.round(parseFloat($('paid').value)*100)}]};
+  if($('sp').checked)body.seniorPwd={kind:$('spkind').value,customerName:$('spname').value,idNo:$('spid').value};
+  try{
+    const r=await api('/sales',body);
+    say(`<b>Invoice #${String(r.invoiceNo).padStart(8,'0')}</b><br>Total ${peso(r.totals.total)} · Change ${peso(r.changeCentavos)}`,'ok');
+    cart.clear();$('paid').value='';$('sp').checked=false;$('spbox').classList.add('hide');['spname','spid'].forEach(i=>$(i).value='');
+    quote=null;$('lines').innerHTML='';$('tot').innerHTML='';
+  }catch(e){say(e.message,'bad');sync()}
+};
+init().then(refresh).catch(e=>say(e.message,'bad'));
+</script></body></html>

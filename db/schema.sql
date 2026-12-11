@@ -1,0 +1,186 @@
+-- POS CORE SCHEMA (PostgreSQL)
+-- Rules: money = integer centavos (never floats). Every business row has tenant_id.
+-- Financial records are append-only: corrections are new rows (voids/refunds), never edits.
+-- NOTE: verify required invoice fields and numbering rules against current BIR issuances before go-live.
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TYPE vat_type   AS ENUM ('vatable', 'vat_exempt', 'zero_rated');
+CREATE TYPE user_role  AS ENUM ('owner', 'manager', 'cashier');
+CREATE TYPE sale_status AS ENUM ('completed', 'voided');
+CREATE TYPE discount_kind AS ENUM ('senior', 'pwd', 'promo', 'manual');
+CREATE TYPE payment_method AS ENUM ('cash', 'card', 'gcash', 'maya', 'other');
+
+-- ===== TENANCY =====
+CREATE TABLE tenants (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  registered_name text NOT NULL,
+  trade_name      text,
+  tin             text NOT NULL,
+  vat_registered  boolean NOT NULL DEFAULT false,
+  address         text NOT NULL,
+  created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE branches (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id   uuid NOT NULL REFERENCES tenants(id),
+  name        text NOT NULL,
+  address     text NOT NULL,
+  branch_code text,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE terminals (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id     uuid NOT NULL REFERENCES tenants(id),
+  branch_id     uuid NOT NULL REFERENCES branches(id),
+  name          text NOT NULL,
+  machine_id    text,            -- BIR machine identification number
+  serial_no     text,
+  permit_no     text,            -- BIR permit to use (PTU)
+  last_invoice_no bigint NOT NULL DEFAULT 0,  -- sequential, no gaps
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE users (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id  uuid NOT NULL REFERENCES tenants(id),
+  name       text NOT NULL,
+  role       user_role NOT NULL,
+  pin_hash   text NOT NULL,
+  active     boolean NOT NULL DEFAULT true
+);
+
+-- Modules switched on per tenant (restaurant, expiry_tracking, loyalty, ...)
+CREATE TABLE feature_flags (
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  module    text NOT NULL,
+  enabled   boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (tenant_id, module)
+);
+
+-- ===== CATALOG =====
+CREATE TABLE categories (
+  id        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  name      text NOT NULL
+);
+
+CREATE TABLE products (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id    uuid NOT NULL REFERENCES tenants(id),
+  category_id  uuid REFERENCES categories(id),
+  sku          text,
+  barcode      text,
+  name         text NOT NULL,
+  price_centavos bigint NOT NULL CHECK (price_centavos >= 0),  -- VAT-inclusive selling price
+  vat_type     vat_type NOT NULL DEFAULT 'vatable',
+  unit         text NOT NULL DEFAULT 'pc',
+  is_weighed   boolean NOT NULL DEFAULT false,
+  attributes   jsonb NOT NULL DEFAULT '{}',   -- module-specific data (variants, expiry rules, etc.)
+  active       boolean NOT NULL DEFAULT true,
+  UNIQUE (tenant_id, sku),
+  UNIQUE (tenant_id, barcode)
+);
+
+-- ===== INVENTORY (append-only ledger; stock = sum of movements) =====
+CREATE TABLE stock_movements (
+  id         bigserial PRIMARY KEY,
+  tenant_id  uuid NOT NULL REFERENCES tenants(id),
+  branch_id  uuid NOT NULL REFERENCES branches(id),
+  product_id uuid NOT NULL REFERENCES products(id),
+  qty_change numeric(12,3) NOT NULL,          -- negative for sales
+  reason     text NOT NULL,                   -- sale, receive, adjust, void, transfer
+  ref_id     uuid,                            -- e.g. sale id
+  created_by uuid REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ===== SALES =====
+CREATE TABLE sales (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id      uuid NOT NULL REFERENCES tenants(id),
+  branch_id      uuid NOT NULL REFERENCES branches(id),
+  terminal_id    uuid NOT NULL REFERENCES terminals(id),
+  cashier_id     uuid NOT NULL REFERENCES users(id),
+  invoice_no     bigint NOT NULL,
+  status         sale_status NOT NULL DEFAULT 'completed',
+  vatable_sales_centavos     bigint NOT NULL,
+  vat_exempt_sales_centavos  bigint NOT NULL,
+  zero_rated_sales_centavos  bigint NOT NULL,
+  vat_amount_centavos        bigint NOT NULL,
+  discount_total_centavos    bigint NOT NULL DEFAULT 0,
+  total_centavos             bigint NOT NULL,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (terminal_id, invoice_no)
+);
+
+CREATE TABLE sale_items (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sale_id        uuid NOT NULL REFERENCES sales(id),
+  product_id     uuid NOT NULL REFERENCES products(id),
+  name_snapshot  text NOT NULL,               -- price/name at time of sale
+  qty            numeric(12,3) NOT NULL CHECK (qty > 0),
+  unit_price_centavos bigint NOT NULL,
+  vat_type       vat_type NOT NULL,
+  line_total_centavos bigint NOT NULL
+);
+
+CREATE TABLE sale_discounts (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sale_id       uuid NOT NULL REFERENCES sales(id),
+  kind          discount_kind NOT NULL,
+  amount_centavos bigint NOT NULL,
+  customer_name text,                         -- required for senior/PWD
+  customer_id_no text                         -- senior/PWD ID number
+);
+
+CREATE TABLE payments (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sale_id    uuid NOT NULL REFERENCES sales(id),
+  method     payment_method NOT NULL,
+  amount_centavos bigint NOT NULL,
+  reference  text
+);
+
+-- Voids are separate records, never edits to the original sale
+CREATE TABLE voids (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sale_id    uuid NOT NULL REFERENCES sales(id),
+  approved_by uuid NOT NULL REFERENCES users(id),
+  reason     text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ===== AUDIT LOG =====
+CREATE TABLE audit_log (
+  id         bigserial PRIMARY KEY,
+  tenant_id  uuid NOT NULL,
+  user_id    uuid,
+  action     text NOT NULL,
+  detail     jsonb NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ===== APPEND-ONLY ENFORCEMENT =====
+CREATE FUNCTION forbid_change() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'Table % is append-only', TG_TABLE_NAME;
+END; $$ LANGUAGE plpgsql;
+
+CREATE TRIGGER sale_items_immutable BEFORE UPDATE OR DELETE ON sale_items
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+CREATE TRIGGER payments_immutable BEFORE UPDATE OR DELETE ON payments
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+CREATE TRIGGER audit_immutable BEFORE UPDATE OR DELETE ON audit_log
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+CREATE TRIGGER stock_immutable BEFORE UPDATE OR DELETE ON stock_movements
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+CREATE TRIGGER sales_no_delete BEFORE DELETE ON sales
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+
+-- Useful indexes
+CREATE INDEX ON products (tenant_id, barcode);
+CREATE INDEX ON sales (tenant_id, branch_id, created_at);
+CREATE INDEX ON stock_movements (tenant_id, branch_id, product_id);
