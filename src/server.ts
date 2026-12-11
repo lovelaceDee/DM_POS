@@ -5,6 +5,7 @@ import { pool } from './db.js';
 import { SaleInput, SaleError, createSale } from './sales.js';
 import { registerReceipt } from "./receipt.js";
 import { registerVoids } from "./voids.js";
+import { registerReports } from "./reports.js";
 import { computeSale, type CartLine, type VatType } from './tax.js';
 
 const app = Fastify({ logger: true });
@@ -52,6 +53,7 @@ app.post('/sales', async (req) => createSale(pool, SaleInput.parse(req.body)));
 
 registerReceipt(app, pool);
 registerVoids(app, pool);
+registerReports(app, pool);
 
 app.setErrorHandler((err, _req, reply) => {
   if (err instanceof ZodError) return reply.code(400).send({ error: 'Invalid request', issues: err.issues });
