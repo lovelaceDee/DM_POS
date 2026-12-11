@@ -6,9 +6,11 @@ import { SaleInput, SaleError, createSale } from './sales.js';
 import { registerReceipt } from "./receipt.js";
 import { registerVoids } from "./voids.js";
 import { registerReports } from "./reports.js";
+import { registerAuth } from "./auth.js";
 import { computeSale, type CartLine, type VatType } from './tax.js';
 
 const app = Fastify({ logger: true });
+registerAuth(app, pool);
 
 app.get('/health', async () => ({ ok: true }));
 

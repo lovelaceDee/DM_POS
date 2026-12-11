@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>POS Login</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c1f24;--mut:#667085;--line:#e3e6eb;--acc:#0b6b4f;--err:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--ink:#eef0f3;--mut:#9aa4b2;--line:#2c323a;--acc:#35c28f;--err:#f97066}}
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:var(--bg);color:var(--ink);display:grid;place-items:center;min-height:100vh}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;width:min(360px,92vw)}
+h1{font-size:18px;margin:0 0 12px}.users{display:grid;gap:8px;margin-bottom:12px}
+.u{padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.u.on{border-color:var(--acc);outline:2px solid var(--acc)}.u small{color:var(--mut)}
+input{width:100%;padding:11px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;margin-top:6px}
+.btn{width:100%;margin-top:12px;padding:12px;border:0;border-radius:10px;background:var(--acc);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.btn:disabled{opacity:.4}.err{margin-top:10px;color:var(--err);font-size:14px}
+</style></head><body><div class="box">
+<h1>Cashier login</h1>
+<div id="store" style="display:none"><input id="tid" placeholder="Store ID (ask your admin)"><button class="btn" id="save">Continue</button></div>
+<div id="main" style="display:none">
+  <div class="users" id="users"></div>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="PIN">
+  <button class="btn" id="go" disabled>Log in</button>
+</div>
+<div class="err" id="err"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const err=t=>$('err').textContent=t||'';
+let tenantId=new URLSearchParams(location.search).get('tenantId')||localStorage.getItem('posTenantId');
+let userId=null;
+async function load(){
+  if(!tenantId){$('store').style.display='block';return}
+  localStorage.setItem('posTenantId',tenantId);
+  const r=await fetch('/login/users?tenantId='+encodeURIComponent(tenantId));
+  if(!r.ok){localStorage.removeItem('posTenantId');tenantId=null;$('store').style.display='block';err('Store ID not recognised.');return}
+  $('store').style.display='none';$('main').style.display='block';
+  $('users').innerHTML=(await r.json()).map(u=>`<button class="u" data-id="${u.id}">${u.name.replace(/[<>&"]/g,'')} <small>${u.role}</small></button>`).join('');
+}
+$('users').onclick=e=>{const b=e.target.closest('.u');if(!b)return;userId=b.dataset.id;
+  document.querySelectorAll('.u').forEach(x=>x.classList.toggle('on',x===b));$('pin').focus();check()};
+const check=()=>$('go').disabled=!(userId&&/^\d{4,8}$/.test($('pin').value));
+$('pin').oninput=check;$('pin').onkeydown=e=>{if(e.key==='Enter'&&!$('go').disabled)$('go').click()};
+$('save').onclick=()=>{tenantId=$('tid').value.trim();err('');load()};
+$('go').onclick=async()=>{
+  err('');$('go').disabled=true;
+  const r=await fetch('/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({tenantId,userId,pin:$('pin').value})});
+  const j=await r.json();
+  if(r.ok){location.href='/'}else{err(j.error||'Login failed');$('pin').value='';check()}
+};
+load();
+</script></body></html>

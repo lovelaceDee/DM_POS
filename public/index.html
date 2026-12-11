@@ -22,6 +22,7 @@ input,select{width:100%;padding:9px;border:1px solid var(--line);border-radius:8
 .msg{margin-top:10px;padding:10px;border-radius:8px;font-size:14px}.ok{background:rgba(11,107,79,.12)}.bad{background:rgba(180,35,24,.12);color:var(--err)}
 .hide{display:none}
 </style></head><body>
+<div id="who" style="padding:10px 16px 0;font-size:14px;color:var(--mut)"></div>
 <div class="app">
   <div><h2>PRODUCTS</h2><div class="grid" id="grid"></div></div>
   <div class="cart">
@@ -48,12 +49,15 @@ let products=[],cart=new Map(),quote=null;
 
 async function api(path,body){
   const r=await fetch(path,body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:undefined);
+  if(r.status===401){location.href="/login";return new Promise(()=>{})}
   const j=await r.json(); if(!r.ok) throw new Error(j.error||'Request failed'); return j;
 }
 function say(text,cls){$('msg').innerHTML=text?`<div class="msg ${cls}">${text}</div>`:''}
 
 async function init(){
-  if(!ctx.tenantId||!ctx.terminalId||!ctx.cashierId){say('Open this page with ?tenantId=...&terminalId=...&cashierId=... in the address.','bad');return}
+  const me=await api('/me');Object.assign(ctx,{tenantId:me.tenantId,terminalId:me.terminalId,cashierId:me.userId});
+  $('who').innerHTML=me.name+' ('+me.role+') · '+(me.role!=='cashier'?'<a href="/reports/daily?format=html" target="_blank">Daily report</a> · ':'')+'<a href="#" id="lo">Log out</a>';
+  $('lo').onclick=async e=>{e.preventDefault();await fetch('/logout',{method:'POST'});location.href='/login'};
   products=await api('/products?tenantId='+ctx.tenantId);
   $('grid').innerHTML=products.map(p=>`<button class="prod" data-id="${p.id}"><b>${p.name}</b><span>${peso(p.price_centavos)}</span></button>`).join('');
   $('grid').onclick=e=>{const b=e.target.closest('.prod');if(b)add(b.dataset.id,1)};
