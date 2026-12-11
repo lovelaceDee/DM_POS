@@ -8,6 +8,7 @@ import { registerVoids } from "./voids.js";
 import { registerReports } from "./reports.js";
 import { registerAuth } from "./auth.js";
 import { computeSale, type CartLine, type VatType } from './tax.js';
+import { applyTaxMode, loadTenantTax } from './mode.js';
 
 const app = Fastify({ logger: true });
 registerAuth(app, pool);
@@ -42,13 +43,14 @@ app.post('/quote', async (req) => {
     `SELECT id, name, price_centavos, vat_type FROM products
      WHERE tenant_id = $1 AND active AND id = ANY($2)`, [input.tenantId, ids]);
   const byId = new Map(r.rows.map((p) => [p.id, p]));
+  const tax = await loadTenantTax(pool, input.tenantId);
   const lines: CartLine[] = input.items.map((i) => {
     const p = byId.get(i.productId);
     if (!p) throw new SaleError(`Unknown product ${i.productId}`);
     return { name: p.name, qty: i.qty, unitPriceCentavos: Number(p.price_centavos),
-             vatType: p.vat_type as VatType, seniorPwdEligible: true };
+             vatType: applyTaxMode(p.vat_type as VatType, tax.taxable), seniorPwdEligible: true };
   });
-  return computeSale(lines, { seniorPwd: !!input.seniorPwd });
+  return { ...computeSale(lines, { seniorPwd: !!input.seniorPwd }), mode: tax.mode, vat: tax.taxable };
 });
 
 app.post('/sales', async (req) => createSale(pool, SaleInput.parse(req.body)));

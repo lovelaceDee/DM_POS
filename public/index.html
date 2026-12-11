@@ -75,6 +75,7 @@ async function refresh(){
       <div class="row"><span>VAT-exempt sales</span><span>${peso(t.vatExemptSales)}</span></div>
       ${t.discountTotal?`<div class="row"><span>Senior/PWD discount</span><span>−${peso(t.discountTotal)}</span></div>`:''}
       <div class="row big"><span>Total</span><span>${peso(t.total)}</span></div>`;
+    if(!t.vat)[...$('tot').querySelectorAll('.row')].slice(0,3).forEach(x=>x.remove());
   }catch(e){say(e.message,'bad')}
   sync();
 }

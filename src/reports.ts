@@ -23,6 +23,9 @@ export async function dailyReport(pool: Pool, tenantId: string, date?: string) {
     AND s.created_at >= ($2::date)::timestamp AT TIME ZONE 'Asia/Manila'
     AND s.created_at <  (($2::date) + 1)::timestamp AT TIME ZONE 'Asia/Manila'`;
   const args = [tenantId, d];
+  const tn = (await pool.query(`SELECT compliance_mode, vat_registered FROM tenants WHERE id = $1`, [tenantId])).rows[0];
+  const mode = tn?.compliance_mode === 'basic' ? 'basic' : 'bir';
+  const vat = mode === 'bir' && !!tn?.vat_registered;
 
   const t = (await pool.query(
     `SELECT count(*) n,
@@ -46,6 +49,7 @@ export async function dailyReport(pool: Pool, tenantId: string, date?: string) {
   const n = Number;
   return {
     date: d as string,
+    mode: mode as 'bir' | 'basic', vat,
     salesCount: n(t.n),
     vatableSales: n(t.vatable), vatAmount: n(t.vat), vatExemptSales: n(t.exempt), zeroRatedSales: n(t.zero),
     grossSales: n(t.vatable) + n(t.vat) + n(t.exempt) + n(t.zero),
@@ -73,13 +77,10 @@ hr{border:0;border-top:1px dashed #000;margin:8px 0}.small{font-size:11px}
 button{display:block;margin:12px auto;padding:8px 16px;font:inherit}
 @media print{body{background:#fff;padding:0}.paper{width:72mm;padding:0}button{display:none}}
 </style></head><body><div class="paper">
-<div class="draft">DRAFT DAILY REPORT — NOT A BIR X/Z READING</div>
+${r.mode === 'bir' ? '<div class="draft">DRAFT DAILY REPORT — NOT A BIR X/Z READING</div>' : ''}
 <div class="c b">SALES REPORT</div><div class="c">${esc(r.date)}</div><hr>
 ${row('Invoices (completed)', String(r.salesCount))}
-${row('VATable Sales', peso(r.vatableSales))}
-${row('VAT (12%)', peso(r.vatAmount))}
-${row('VAT-Exempt Sales', peso(r.vatExemptSales))}
-${row('Zero-Rated Sales', peso(r.zeroRatedSales))}
+${r.vat ? [row('VATable Sales', peso(r.vatableSales)), row('VAT (12%)', peso(r.vatAmount)), row('VAT-Exempt Sales', peso(r.vatExemptSales)), row('Zero-Rated Sales', peso(r.zeroRatedSales))].join('') : ''}
 ${row('Gross Sales', peso(r.grossSales))}
 ${Object.entries(r.discounts).map(([k, v]) => row('Less: ' + esc(k.toUpperCase()), '-' + peso(v))).join('')}
 ${row('NET SALES', peso(r.netSales), 'b')}<hr>

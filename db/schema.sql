@@ -18,6 +18,7 @@ CREATE TABLE tenants (
   trade_name      text,
   tin             text NOT NULL,
   vat_registered  boolean NOT NULL DEFAULT false,
+  compliance_mode text NOT NULL DEFAULT 'bir' CHECK (compliance_mode IN ('bir','basic')),
   address         text NOT NULL,
   created_at      timestamptz NOT NULL DEFAULT now()
 );

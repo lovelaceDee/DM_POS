@@ -8,7 +8,7 @@ let ctx: { tenantId: string; terminalId: string; cashierId: string; bread: strin
 
 beforeAll(async () => {
   const q = async (s: string, p: any[]) => (await pool.query(s, p)).rows[0].id as string;
-  const tenantId = await q(`INSERT INTO tenants (registered_name,tin,address) VALUES ('T','1','x') RETURNING id`, []);
+  const tenantId = await q(`INSERT INTO tenants (registered_name,tin,address,vat_registered) VALUES ('T','1','x',true) RETURNING id`, []);
   const b = await q(`INSERT INTO branches (tenant_id,name,address) VALUES ($1,'B','x') RETURNING id`, [tenantId]);
   const terminalId = await q(`INSERT INTO terminals (tenant_id,branch_id,name) VALUES ($1,$2,'T1') RETURNING id`, [tenantId, b]);
   const cashierId = await q(`INSERT INTO users (tenant_id,name,role,pin_hash) VALUES ($1,'C','cashier','x') RETURNING id`, [tenantId]);

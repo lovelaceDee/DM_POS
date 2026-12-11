@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { computeSale, lineGross, type CartLine, type VatType } from './tax.js';
+import { applyTaxMode, loadTenantTax } from './mode.js';
 
 export const SaleInput = z.object({
   tenantId: z.string().uuid(),
@@ -56,6 +57,7 @@ export async function createSale(pool: Pool, input: SaleInput) {
     );
     const byId = new Map<string, any>(prods.rows.map((p: any) => [p.id, p]));
 
+    const tax = await loadTenantTax(client, input.tenantId);
     const lines: (CartLine & { productId: string })[] = input.items.map((i) => {
       const p = byId.get(i.productId);
       if (!p) throw new SaleError(`Unknown product ${i.productId}`);
@@ -64,7 +66,7 @@ export async function createSale(pool: Pool, input: SaleInput) {
         name: p.name,
         qty: i.qty,
         unitPriceCentavos: Number(p.price_centavos),
-        vatType: p.vat_type as VatType,
+        vatType: applyTaxMode(p.vat_type as VatType, tax.taxable),
         seniorPwdEligible: true, // TODO: per-product eligibility flag
       };
     });
