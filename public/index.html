@@ -88,7 +88,7 @@ $('charge').onclick=async()=>{
   if($('sp').checked)body.seniorPwd={kind:$('spkind').value,customerName:$('spname').value,idNo:$('spid').value};
   try{
     const r=await api('/sales',body);
-    say(`<b>Invoice #${String(r.invoiceNo).padStart(8,'0')}</b><br>Total ${peso(r.totals.total)} · Change ${peso(r.changeCentavos)}`,'ok');
+    say(`<b>Invoice #${String(r.invoiceNo).padStart(8,'0')}</b> · <a href="/receipt/${r.saleId}" target="_blank">View receipt</a><br>Total ${peso(r.totals.total)} · Change ${peso(r.changeCentavos)}`,'ok');
     cart.clear();$('paid').value='';$('sp').checked=false;$('spbox').classList.add('hide');['spname','spid'].forEach(i=>$(i).value='');
     quote=null;$('lines').innerHTML='';$('tot').innerHTML='';
   }catch(e){say(e.message,'bad');sync()}
