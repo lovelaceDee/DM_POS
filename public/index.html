@@ -56,7 +56,7 @@ function say(text,cls){$('msg').innerHTML=text?`<div class="msg ${cls}">${text}<
 
 async function init(){
   const me=await api('/me');Object.assign(ctx,{tenantId:me.tenantId,terminalId:me.terminalId,cashierId:me.userId});
-  $('who').innerHTML=me.name+' ('+me.role+') · '+(me.role!=='cashier'?'<a href="/reports/daily?format=html" target="_blank">Daily report</a> · ':'')+'<a href="#" id="lo">Log out</a>';
+  $('who').innerHTML=me.name+' ('+me.role+') · '+(me.role!=='cashier'?'<a href="/reports/daily?format=html" target="_blank">Daily report</a> · <a href="/manage">Products</a> · ':'')+'<a href="#" id="lo">Log out</a>';
   $('lo').onclick=async e=>{e.preventDefault();await fetch('/logout',{method:'POST'});location.href='/login'};
   products=await api('/products?tenantId='+ctx.tenantId);
   $('grid').innerHTML=products.map(p=>`<button class="prod" data-id="${p.id}"><b>${p.name}</b><span>${peso(p.price_centavos)}</span></button>`).join('');

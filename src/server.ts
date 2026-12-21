@@ -9,6 +9,7 @@ import { registerReports } from "./reports.js";
 import { registerAuth } from "./auth.js";
 import { computeSale, type CartLine, type VatType } from './tax.js';
 import { applyTaxMode, loadTenantTax } from './mode.js';
+import { registerProducts } from './products.js';
 
 const app = Fastify({ logger: true });
 registerAuth(app, pool);
@@ -58,6 +59,7 @@ app.post('/sales', async (req) => createSale(pool, SaleInput.parse(req.body)));
 registerReceipt(app, pool);
 registerVoids(app, pool);
 registerReports(app, pool);
+registerProducts(app, pool);
 
 app.setErrorHandler((err, _req, reply) => {
   if (err instanceof ZodError) return reply.code(400).send({ error: 'Invalid request', issues: err.issues });

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Products & stock</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c1f24;--mut:#667085;--line:#e3e6eb;--acc:#0b6b4f;--err:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--ink:#eef0f3;--mut:#9aa4b2;--line:#2c323a;--acc:#35c28f;--err:#f97066}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:980px;margin:0 auto;padding:16px}a{color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+.f{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+label{font-size:12px;color:var(--mut);display:block}
+input,select{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+button{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
+.pri{background:var(--acc);color:#fff;border:0;font-weight:700}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);font-size:14px}
+th{color:var(--mut);font-weight:600}.num{text-align:right}.off{opacity:.5}.low{color:var(--err);font-weight:700}
+.msg{margin:8px 0;padding:8px;border-radius:8px;font-size:14px}.ok{background:rgba(11,107,79,.12)}.bad{background:rgba(180,35,24,.12);color:var(--err)}
+.scroll{overflow-x:auto}
+</style></head><body><div class="wrap">
+<div><a href="/">← Cashier screen</a> &nbsp; <b>Products &amp; stock</b></div>
+<div class="card"><b id="ft">Add a product</b>
+  <div class="f" style="margin-top:8px">
+    <div><label>Name</label><input id="name"></div>
+    <div><label>Price (₱)</label><input id="price" type="number" step="0.01" min="0"></div>
+    <div><label>Barcode</label><input id="barcode"></div>
+    <div><label>SKU</label><input id="sku"></div>
+    <div><label>Unit (pc, kg…)</label><input id="unit" value="pc"></div>
+    <div id="vatw"><label>VAT type</label><select id="vat"><option value="vatable">VATable</option><option value="vat_exempt">VAT-exempt</option><option value="zero_rated">Zero-rated</option></select></div>
+    <div><label>Sold by weight</label><select id="wt"><option value="false">No</option><option value="true">Yes</option></select></div>
+    <div id="isw"><label>Starting stock</label><input id="istock" type="number" step="0.001" min="0" value="0"></div>
+  </div>
+  <div style="margin-top:10px"><button class="pri" id="save">Save product</button> <button id="cancel" style="display:none">Cancel edit</button></div>
+  <div id="msg"></div>
+</div>
+<input id="q" placeholder="Search name, barcode or SKU" style="margin-bottom:8px">
+<div class="card scroll"><table><thead><tr><th>Product</th><th>Barcode</th><th class="num">Price</th><th id="vh">VAT</th><th class="num">Stock</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const peso=c=>'₱'+(c/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const VT={vatable:'VATable',vat_exempt:'Exempt',zero_rated:'Zero-rated'};
+let data={vat:true,products:[]},editId=null;
+async function api(path,method,body){
+  const r=await fetch(path,{method:method||'GET',headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(r.status===401){location.href='/login';return new Promise(()=>{})}
+  if(r.status===403){throw new Error('Managers and owners only')}
+  const j=await r.json();if(!r.ok)throw new Error(j.error||'Request failed');return j;
+}
+const say=(t,c)=>$('msg').innerHTML=t?`<div class="msg ${c}">${esc(t)}</div>`:'';
+async function load(){
+  try{data=await api('/inventory');}catch(e){say(e.message,'bad');return}
+  $('vatw').style.display=$('vh').style.display=data.vat?'':'none';draw();
+}
+function draw(){
+  const q=$('q').value.toLowerCase();
+  $('rows').innerHTML=data.products.filter(p=>!q||[p.name,p.barcode,p.sku].some(x=>(x||'').toLowerCase().includes(q))).map(p=>
+   `<tr class="${p.active?'':'off'}"><td>${esc(p.name)}${p.active?'':' (inactive)'}<br><small style="color:var(--mut)">${esc(p.sku||'')}</small></td>
+    <td>${esc(p.barcode||'')}</td><td class="num">${peso(p.price_centavos)}</td>
+    <td style="display:${data.vat?'':'none'}">${VT[p.vat_type]}</td>
+    <td class="num ${p.stock<=0?'low':''}">${p.stock} ${esc(p.unit)}</td>
+    <td><button data-a="edit" data-id="${p.id}">Edit</button> <button data-a="rcv" data-id="${p.id}">Receive</button>
+    <button data-a="adj" data-id="${p.id}">Adjust</button> <button data-a="tog" data-id="${p.id}">${p.active?'Deactivate':'Activate'}</button></td></tr>`).join('')
+   ||'<tr><td colspan="6" style="color:var(--mut)">No products yet. Add one above.</td></tr>';
+}
+function reset(){editId=null;$('ft').textContent='Add a product';['name','price','barcode','sku'].forEach(i=>$(i).value='');
+  $('unit').value='pc';$('vat').value='vatable';$('wt').value='false';$('istock').value='0';$('isw').style.display='';$('cancel').style.display='none'}
+$('cancel').onclick=()=>{reset();say('')};
+$('q').oninput=draw;
+$('save').onclick=async()=>{
+  say('');
+  const body={name:$('name').value,priceCentavos:Math.round(parseFloat($('price').value||'x')*100),barcode:$('barcode').value,sku:$('sku').value,
+    unit:$('unit').value,vatType:$('vat').value,isWeighed:$('wt').value==='true'};
+  if(isNaN(body.priceCentavos)){say('Enter a price','bad');return}
+  try{
+    if(editId){await api('/products/'+editId,'PATCH',body);say('Saved','ok')}
+    else{const s=parseFloat($('istock').value||'0');if(s>0)body.initialStock=s;await api('/products','POST',body);say('Product added','ok')}
+    reset();await load();
+  }catch(e){say(e.message,'bad')}
+};
+$('rows').onclick=async e=>{
+  const b=e.target.closest('button');if(!b)return;const p=data.products.find(x=>x.id===b.dataset.id);say('');
+  try{
+    if(b.dataset.a==='edit'){editId=p.id;$('ft').textContent='Edit: '+p.name;$('name').value=p.name;$('price').value=(p.price_centavos/100).toFixed(2);
+      $('barcode').value=p.barcode||'';$('sku').value=p.sku||'';$('unit').value=p.unit;$('vat').value=p.vat_type;$('wt').value=String(p.is_weighed);
+      $('isw').style.display='none';$('cancel').style.display='';scrollTo(0,0)}
+    if(b.dataset.a==='rcv'){const n=parseFloat(prompt('Quantity received for '+p.name+':')||'');if(n>0){await api('/stock/receive','POST',{productId:p.id,qty:n});say('Stock received','ok');await load()}}
+    if(b.dataset.a==='adj'){const n=parseFloat(prompt('Adjust '+p.name+' by (use a minus sign to remove, e.g. -2):')||'');
+      if(n){const r=prompt('Reason (required):')||'';await api('/stock/adjust','POST',{productId:p.id,qty:n,reason:r});say('Stock adjusted','ok');await load()}}
+    if(b.dataset.a==='tog'){await api('/products/'+p.id,'PATCH',{active:!p.active});await load()}
+  }catch(err){say(err.message,'bad')}
+};
+load();
+</script></body></html>

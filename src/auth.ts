@@ -59,9 +59,9 @@ export const throttle = {
 };
 
 // ---------- Who may call what. Anything not listed is denied. ----------
-const PUBLIC = new Set(['GET /', 'GET /health', 'GET /login', 'GET /login/users', 'POST /login', 'POST /logout']);
-const ANY_ROLE = new Set(['GET /me', 'GET /products', 'POST /quote', 'POST /sales', 'GET /receipt/:id']);
-const MANAGER_UP = new Set(['POST /sales/:id/void', 'GET /reports/daily']);
+export const PUBLIC = new Set(['GET /', 'GET /health', 'GET /login', 'GET /login/users', 'POST /login', 'POST /logout']);
+export const ANY_ROLE = new Set(['GET /me', 'GET /products', 'POST /quote', 'POST /sales', 'GET /receipt/:id']);
+export const MANAGER_UP = new Set(['POST /sales/:id/void', 'GET /reports/daily']);
 
 function cookieToken(req: FastifyRequest): string | undefined {
   for (const part of (req.headers.cookie ?? '').split(';')) {
