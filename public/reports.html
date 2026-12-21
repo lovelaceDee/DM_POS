@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sales reports</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c1f24;--mut:#667085;--line:#e3e6eb;--acc:#0b6b4f;--err:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--ink:#eef0f3;--mut:#9aa4b2;--line:#2c323a;--acc:#35c28f;--err:#f97066}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:860px;margin:0 auto;padding:16px}a{color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+.pre button{margin:0 6px 6px 0}.pre .on{background:var(--acc);color:#fff;border-color:var(--acc)}
+button,input{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+button{cursor:pointer}.pri{background:var(--acc);color:#fff;border:0;font-weight:700}
+.r{display:flex;justify-content:space-between;gap:8px;padding:5px 0}.b{font-weight:700;font-size:17px}
+.big{font-size:28px;font-weight:700}.mut{color:var(--mut);font-size:13px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);font-size:14px}
+th{color:var(--mut)}.num{text-align:right}.msg{padding:10px;border-radius:8px;background:rgba(180,35,24,.12);color:var(--err)}
+.draft{border:1px solid var(--mut);padding:4px 8px;font-size:12px;text-align:center;border-radius:6px}
+@media print{.no-print{display:none!important}body{background:#fff;color:#000}.card{border:0;padding:0}}
+</style></head><body><div class="wrap">
+<div class="no-print"><a href="/">← Cashier screen</a> &nbsp; <b>Sales reports</b></div>
+<div class="card no-print">
+  <div class="pre" id="pre"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px">
+    <label class="mut">From <input type="date" id="from"></label>
+    <label class="mut">To <input type="date" id="to"></label>
+    <button class="pri" id="apply">Show report</button>
+  </div>
+</div>
+<div id="out"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const peso=c=>'₱'+(c/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const PRESETS=[['today','Today'],['yesterday','Yesterday'],['this_week','This week'],['last_week','Last week'],['last_7_days','Last 7 days'],
+  ['this_month','This month'],['last_month','Last month'],['last_30_days','Last 30 days'],['this_year','This year']];
+let current=null;
+$('pre').innerHTML=PRESETS.map(([k,l])=>`<button data-p="${k}">${l}</button>`).join('');
+const row=(l,v,cls='')=>`<div class="r ${cls}"><span>${l}</span><span>${v}</span></div>`;
+const fmtDate=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-PH',{timeZone:'UTC',weekday:'short',year:'numeric',month:'short',day:'numeric'});
+
+async function load(params,presetKey){
+  $('out').innerHTML='<div class="card mut">Loading…</div>';
+  try{
+    const r=await fetch('/reports/range?'+new URLSearchParams(params));
+    if(r.status===401){location.href='/login';return}
+    if(r.status===403){$('out').innerHTML='<div class="card msg">Managers and owners only.</div>';return}
+    const j=await r.json();
+    if(!r.ok){$('out').innerHTML='<div class="card msg">'+esc(j.error||'Something went wrong')+'</div>';return}
+    current=j;$('from').value=j.from;$('to').value=j.to;
+    document.querySelectorAll('#pre button').forEach(b=>b.classList.toggle('on',b.dataset.p===presetKey));
+    draw(j);
+  }catch(e){$('out').innerHTML='<div class="card msg">'+esc(e.message)+'</div>'}
+}
+
+function draw(r){
+  const title=r.from===r.to?fmtDate(r.from):fmtDate(r.from)+' to '+fmtDate(r.to);
+  const avg=r.salesCount?Math.round(r.netSales/r.salesCount):0;
+  let h=`<div class="card"><div class="mut">Sales report · ${r.days} day${r.days>1?'s':''}</div><div><b>${esc(title)}</b></div>
+    <div class="big" style="margin-top:6px">${peso(r.netSales)}</div>
+    <div class="mut">${r.salesCount} invoice${r.salesCount===1?'':'s'}${r.salesCount?' · average '+peso(avg):''}</div>
+    <div class="no-print" style="margin-top:10px"><button id="print">Print</button> <button id="csv">Download CSV</button></div></div>`;
+  h+=`<div class="card">${r.vat?row('VATable sales',peso(r.vatableSales))+row('VAT (12%)',peso(r.vatAmount))+row('VAT-exempt sales',peso(r.vatExemptSales))+row('Zero-rated sales',peso(r.zeroRatedSales)):''}
+    ${row('Gross sales',peso(r.grossSales))}
+    ${Object.entries(r.discounts).map(([k,v])=>row('Less: '+esc(k.toUpperCase())+' discount','−'+peso(v))).join('')}
+    ${row('Net sales',peso(r.netSales),'b')}</div>`;
+  h+=`<div class="card"><b>Payments</b>${Object.entries(r.payments).map(([k,v])=>row(esc(k.toUpperCase()),peso(v))).join('')||'<div class="mut">No payments</div>'}</div>`;
+  h+=`<div class="card">${row('Voided sales',r.voided.count+' · '+peso(r.voided.total))}
+    ${r.terminals.map(t=>row(esc(t.name)+' invoices','#'+t.firstInvoice+' to #'+t.lastInvoice+' ('+t.issued+' issued)')).join('')}</div>`;
+  if(r.days>1)h+=`<div class="card"><b>By day</b><table><thead><tr><th>Date</th><th class="num">Invoices</th><th class="num">Net sales</th></tr></thead><tbody>${
+    r.byDay.map(d=>`<tr><td>${esc(fmtDate(d.date))}</td><td class="num">${d.salesCount}</td><td class="num">${peso(d.netSales)}</td></tr>`).join('')}</tbody></table></div>`;
+  if(r.topProducts.length)h+=`<div class="card"><b>Top products</b> <span class="mut">(sales value before discounts)</span><table><thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Sales</th></tr></thead><tbody>${
+    r.topProducts.map(p=>`<tr><td>${esc(p.name)}</td><td class="num">${p.qty}</td><td class="num">${peso(p.revenue)}</td></tr>`).join('')}</tbody></table></div>`;
+  h+=`<div class="mut" style="margin:8px 0">${r.mode==='bir'?'<div class="draft">DRAFT REPORT — NOT A BIR X/Z READING</div>':''}Days run midnight to midnight, Philippine time. A sale that is voided later is removed from the day it was made, so reprinting an old report can give different numbers.</div>`;
+  $('out').innerHTML=h;
+  $('print').onclick=()=>window.print();
+  $('csv').onclick=()=>{
+    const lines=['date,invoices,net_sales_php',...r.byDay.map(d=>d.date+','+d.salesCount+','+(d.netSales/100).toFixed(2)),'TOTAL,'+r.salesCount+','+(r.netSales/100).toFixed(2)];
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'}));
+    a.download='sales-'+r.from+'-to-'+r.to+'.csv';document.body.appendChild(a);a.click();a.remove();
+  };
+}
+$('pre').onclick=e=>{const b=e.target.closest('button');if(b)load({preset:b.dataset.p},b.dataset.p)};
+$('apply').onclick=()=>{if(!$('from').value||!$('to').value){$('out').innerHTML='<div class="card msg">Pick both a start and an end date.</div>';return}
+  load({from:$('from').value,to:$('to').value},null)};
+load({preset:'today'},'today');
+</script></body></html>

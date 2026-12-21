@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Store settings</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c1f24;--mut:#667085;--line:#e3e6eb;--acc:#0b6b4f;--err:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--ink:#eef0f3;--mut:#9aa4b2;--line:#2c323a;--acc:#35c28f;--err:#f97066}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:720px;margin:0 auto;padding:16px}a{color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+label{display:block;margin:10px 0 4px;color:var(--mut);font-size:13px}
+input[type=text]{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+.opt{display:flex;gap:8px;align-items:flex-start;margin:8px 0;color:var(--ink);font-size:15px}.opt small{display:block;color:var(--mut)}
+button{padding:9px 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:inherit;font-weight:700;cursor:pointer;margin-top:12px}
+.mut{color:var(--mut);font-size:13px}.ok{color:var(--acc)}.err{color:var(--err)}h2{margin:0 0 4px;font-size:17px}
+</style></head><body><div class="wrap">
+<div><a href="/">← Cashier screen</a> &nbsp; <b>Store settings</b></div>
+<div id="msg"></div>
+<div class="card" id="store" hidden>
+  <h2>Store</h2><div class="mut">Changes apply to new sales only. Past sales and receipts keep what they were made with.</div>
+  <label>Registered name</label><input type="text" id="registeredName">
+  <label>Trade name (optional)</label><input type="text" id="tradeName">
+  <label>TIN</label><input type="text" id="tin" placeholder="123-456-789-000">
+  <label>Address</label><input type="text" id="address">
+  <label>Receipts</label>
+  <label class="opt"><input type="radio" name="mode" value="basic"><span>Basic (no BIR yet)<small>Prints a "Sales slip", not an official invoice. No VAT.</small></span></label>
+  <label class="opt"><input type="radio" name="mode" value="bir"><span>BIR invoice<small>Prints an invoice with TIN, MIN and PTU. Needs a valid TIN.</small></span></label>
+  <label class="opt" id="vatRow"><input type="checkbox" id="vat"><span>VAT-registered (12% VAT)<small>Leave off for non-VAT taxpayers.</small></span></label>
+  <button id="saveStore">Save store</button> <span id="storeMsg" class="mut"></span>
+</div>
+<div id="terms"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const say=(el,text,cls)=>{el.textContent=text;el.className=cls||'mut'};
+const mode=()=>document.querySelector('input[name=mode]:checked')?.value;
+function syncVat(){const bir=mode()==='bir';$('vat').disabled=!bir;$('vatRow').style.opacity=bir?1:.5}
+async function api(method,url,body){
+  const r=await fetch(url,{method,headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(r.status===401){location.href='/login';return null}
+  let j={};try{j=await r.json()}catch{}
+  if(!r.ok)throw new Error(r.status===403?'Only the store owner can open this page.':(j.error||'Something went wrong'));
+  return j;
+}
+function showStore(s){
+  for(const k of ['registeredName','tradeName','tin','address'])$(k).value=s[k]??'';
+  document.querySelector('input[name=mode][value='+s.complianceMode+']').checked=true;
+  $('vat').checked=!!s.vatRegistered;syncVat();
+}
+function showTerms(list){
+  const box=$('terms');box.textContent='';
+  for(const t of list){
+    const c=document.createElement('div');c.className='card';
+    const h=document.createElement('h2');h.textContent='Terminal: '+t.name;c.appendChild(h);
+    const f={};
+    for(const [k,l] of [['name','Terminal name'],['machineId','Machine ID (MIN)'],['serialNo','Serial number'],['permitNo','Permit to use (PTU)']]){
+      const lb=document.createElement('label');lb.textContent=l;const i=document.createElement('input');i.type='text';i.value=t[k]??'';
+      c.appendChild(lb);c.appendChild(i);f[k]=i;
+    }
+    const b=document.createElement('button');b.textContent='Save terminal';const m=document.createElement('span');m.className='mut';m.style.marginLeft='8px';
+    b.onclick=async()=>{try{
+      const j=await api('PATCH','/admin/terminals/'+t.id,Object.fromEntries(Object.entries(f).map(([k,i])=>[k,i.value])));
+      say(m,'Saved','ok');if(j)showTerms(j.terminals);
+    }catch(e){say(m,e.message,'err')}};
+    c.appendChild(b);c.appendChild(m);box.appendChild(c);
+  }
+}
+document.querySelectorAll('input[name=mode]').forEach(r=>r.onchange=syncVat);
+$('saveStore').onclick=async()=>{
+  try{
+    const j=await api('PATCH','/admin/store',{registeredName:$('registeredName').value,tradeName:$('tradeName').value,tin:$('tin').value,
+      address:$('address').value,complianceMode:mode(),vatRegistered:$('vat').checked});
+    if(j){showStore(j.store);say($('storeMsg'),'Saved. New sales will use these settings.','ok')}
+  }catch(e){say($('storeMsg'),e.message,'err')}
+};
+(async()=>{
+  try{const j=await api('GET','/admin/store');if(!j)return;$('store').hidden=false;showStore(j.store);showTerms(j.terminals)}
+  catch(e){say($('msg'),e.message,'err');$('msg').style.margin='16px 0'}
+})();
+</script></body></html>
