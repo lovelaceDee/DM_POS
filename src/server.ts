@@ -14,6 +14,7 @@ import { registerImport } from './import.js';
 import { registerRangeReport } from './rangereport.js';
 import { registerAdmin } from './admin.js';
 import { registerStaff } from './staff.js';
+import { registerRefunds } from './refunds.js';
 
 const app = Fastify({ logger: true });
 registerAuth(app, pool);
@@ -69,6 +70,7 @@ registerImport(app, pool);
 registerRangeReport(app, pool);
 registerAdmin(app, pool);
 registerStaff(app, pool);
+registerRefunds(app, pool);
 
 app.setErrorHandler((err, _req, reply) => {
   if (err instanceof ZodError) return reply.code(400).send({ error: 'Invalid request', issues: err.issues });

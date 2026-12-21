@@ -24,6 +24,9 @@ export async function voidSale(pool: Pool, input: VoidInput) {
        WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, [input.saleId, input.tenantId]);
     if (sale.rowCount === 0) throw new SaleError('Unknown sale');
     if (sale.rows[0].status === 'voided') throw new SaleError('Sale is already voided');
+    // A sale that already has refunds cannot be voided: the refunds would be counted twice.
+    if ((await client.query(`SELECT 1 FROM refunds WHERE sale_id = $1 LIMIT 1`, [input.saleId])).rowCount)
+      throw new SaleError('This sale already has refunds, so it cannot be voided');
 
     const approver = await client.query(
       `SELECT role FROM users WHERE id = $1 AND tenant_id = $2 AND active`,

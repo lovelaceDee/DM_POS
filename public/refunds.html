@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Refunds</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c1f24;--mut:#667085;--line:#e3e6eb;--acc:#0b6b4f;--err:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--ink:#eef0f3;--mut:#9aa4b2;--line:#2c323a;--acc:#35c28f;--err:#f97066}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:820px;margin:0 auto;padding:16px}a{color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+input,select{padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;width:100%}
+button{padding:9px 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
+.pri{background:var(--acc);color:#fff;border:0;font-weight:700}
+table{width:100%;border-collapse:collapse;margin:8px 0}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);font-size:14px;vertical-align:middle}
+th{color:var(--mut);font-weight:600}.num{text-align:right}td input[type=number]{width:90px;text-align:right}td input[type=checkbox]{width:auto}
+.mut{color:var(--mut);font-size:13px}.ok{color:var(--acc)}.err{color:var(--err)}.tag{font-size:12px;border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-left:6px;color:var(--mut)}
+.bar{display:flex;gap:8px;flex-wrap:wrap}.bar input{flex:1;min-width:160px}.f{display:grid;grid-template-columns:2fr 1fr;gap:10px;margin-top:8px}
+.sum{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:10px}.sum .r{display:flex;justify-content:space-between;gap:8px;padding:2px 0}.big{font-weight:700;font-size:18px}
+</style></head><body><div class="wrap">
+<div><a href="/">← Cashier screen</a> &nbsp; <b>Refunds and returns</b></div>
+<div class="card">
+  <div class="bar"><input id="inv" inputmode="numeric" placeholder="Invoice number on the receipt (for example 12)"><button class="pri" id="find">Find sale</button><button id="recent">Show recent sales</button></div>
+  <div class="mut" style="margin-top:6px">Pick the items the customer is bringing back. Only managers and owners can give refunds. The original sale is never changed.</div>
+  <div id="msg" style="margin-top:8px"></div>
+</div>
+<div id="out"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const peso=c=>'₱'+(c/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const say=(el,t,c)=>{el.textContent=t;el.className=c||'mut'};
+function h(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+async function api(method,url,body){
+  const r=await fetch(url,{method,headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(r.status===401){location.href='/login';return null}
+  let j={};try{j=await r.json()}catch{}
+  if(!r.ok)throw new Error(r.status===403&&!j.error?'Managers and owners only.':(j.error||'Something went wrong'));
+  return j;
+}
+const fq=(it,n)=>it.isWeighed?Number(n).toFixed(3)+' '+it.unit:String(Number(n));
+let lastQuery='';
+async function search(invoice){
+  lastQuery=invoice;$('out').textContent='';
+  try{
+    const list=await api('GET','/refunds/lookup'+(invoice?'?invoice='+encodeURIComponent(invoice):''));
+    if(!list)return;
+    if(!list.length){say($('msg'),invoice?'No sale with invoice number '+invoice+'.':'No sales yet.','err');return}
+    say($('msg'),list.length+' sale'+(list.length===1?'':'s')+' found.','mut');
+    list.forEach(s=>$('out').appendChild(card(s)));
+  }catch(e){say($('msg'),e.message,'err')}
+}
+function card(s){
+  const box=h('div','card');
+  const head=h('div');
+  head.appendChild(h('b',null,'Invoice #'+String(s.invoiceNo).padStart(8,'0')));
+  head.appendChild(h('span','tag',s.status==='voided'?'VOIDED':'completed'));
+  head.appendChild(h('div','mut',s.terminal+' · '+new Date(s.createdAt).toLocaleString('en-PH',{timeZone:'Asia/Manila'})+' · '+peso(s.totalCentavos)));
+  box.appendChild(head);
+  if(s.status==='voided'){box.appendChild(h('div','mut','This sale was voided, so there is nothing to refund.'));return box}
+  const open=s.items.filter(i=>i.remainingQty>0);
+  if(!open.length){box.appendChild(h('div','mut','Everything on this sale has already been returned.'));return box}
+  const tb=h('table'),thead=h('thead'),hr=h('tr');
+  ['Item','Sold','Already returned','Return now','Back on shelf'].forEach((t,i)=>hr.appendChild(h('th',i?'num':'',t)));
+  thead.appendChild(hr);tb.appendChild(thead);const body=h('tbody');
+  const picks=[];
+  for(const it of s.items){
+    const tr=h('tr');tr.appendChild(h('td',null,it.name));
+    tr.appendChild(h('td','num',fq(it,it.qty)));tr.appendChild(h('td','num',it.refundedQty?fq(it,it.refundedQty):'—'));
+    if(it.remainingQty>0){
+      const q=h('input');q.type='number';q.min='0';q.max=String(it.remainingQty);q.step=it.isWeighed?'0.001':'1';q.placeholder='0';
+      const rs=h('input');rs.type='checkbox';rs.checked=true;
+      const t1=h('td','num');t1.appendChild(q);const t2=h('td','num');t2.appendChild(rs);
+      tr.appendChild(t1);tr.appendChild(t2);picks.push({it,q,rs});
+    }else{tr.appendChild(h('td','num','—'));tr.appendChild(h('td','num','—'))}
+    body.appendChild(tr);
+  }
+  tb.appendChild(body);box.appendChild(tb);
+  const f=h('div','f');
+  const reason=h('input');reason.placeholder='Reason (required)';reason.maxLength=300;
+  const method=h('select');for(const [v,l] of [['cash','Refund in cash'],['gcash','Back to GCash'],['maya','Back to Maya'],['card','Back to card'],['other','Other']]){const o=h('option',null,l);o.value=v;method.appendChild(o)}
+  f.appendChild(reason);f.appendChild(method);box.appendChild(f);
+  const bar=h('div');bar.style.marginTop='10px';const review=h('button','pri','Review refund');const m=h('span','mut');m.style.marginLeft='8px';
+  bar.appendChild(review);bar.appendChild(m);box.appendChild(bar);
+  const sum=h('div','sum');sum.style.display='none';box.appendChild(sum);
+  const body2=()=>({saleId:s.saleId,reason:reason.value,method:method.value,
+    items:picks.filter(p=>Number(p.q.value)>0).map(p=>({saleItemId:p.it.saleItemId,qty:Number(p.q.value),restock:p.rs.checked}))});
+  review.onclick=async()=>{
+    sum.style.display='none';
+    const b=body2();
+    if(!b.items.length)return say(m,'Enter how many to return.','err');
+    if(b.reason.trim().length<3)return say(m,'Please give a reason.','err');
+    try{
+      const p=await api('POST','/refunds/preview',b);if(!p)return;
+      say(m,'');sum.textContent='';
+      p.lines.forEach(l=>{const r=h('div','r');r.style.cssText='display:flex;justify-content:space-between';const it=picks.find(x=>x.it.saleItemId===l.saleItemId).it;
+        r.appendChild(h('span',null,l.name+' × '+fq(it,l.qty)));r.appendChild(h('span',null,peso(l.amount)));sum.appendChild(r)});
+      const t=h('div','r big');t.style.cssText='display:flex;justify-content:space-between;margin-top:6px';t.appendChild(h('span',null,'Refund total'));t.appendChild(h('span',null,peso(p.total)));sum.appendChild(t);
+      const go=h('button','pri','Give refund of '+peso(p.total));go.style.marginTop='10px';
+      go.onclick=async()=>{go.disabled=true;
+        try{const r=await api('POST','/refunds',b);if(!r)return;
+          await search(lastQuery); // refresh the list first, then show the result so it is not overwritten
+          say($('msg'),'Refund #'+String(r.refundNo).padStart(8,'0')+' done: '+peso(r.total)+'. ','ok');
+          const a=h('a',null,'Open the refund slip');a.href='/refund/'+r.refundId;a.target='_blank';$('msg').appendChild(a);
+          window.scrollTo(0,0);
+        }catch(e){say(m,e.message,'err');go.disabled=false}};
+      sum.appendChild(go);sum.style.display='block';
+    }catch(e){say(m,e.message,'err')}
+  };
+  return box;
+}
+$('find').onclick=()=>{const v=$('inv').value.trim();if(!/^\d{1,12}$/.test(v))return say($('msg'),'Type the invoice number (digits only).','err');search(String(Number(v)))};
+$('inv').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
+$('recent').onclick=()=>search('');
+</script></body></html>

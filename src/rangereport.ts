@@ -83,11 +83,24 @@ export async function rangeReport(pool: Pool, tenantId: string, from: string, to
      FROM sale_items si JOIN sales s ON s.id = si.sale_id
      WHERE ${inRange} AND s.status = 'completed' GROUP BY si.name_snapshot ORDER BY revenue DESC LIMIT 10`, args);
 
+  // Refunds are counted on the day they are given (money out on that day), not the day of the original sale.
+  const inRangeR = `r.tenant_id = $1
+    AND r.created_at >= ($2::date)::timestamp AT TIME ZONE 'Asia/Manila'
+    AND r.created_at <  (($3::date) + 1)::timestamp AT TIME ZONE 'Asia/Manila'`;
+  const rf = (await pool.query(
+    `SELECT count(*) n, COALESCE(sum(total_centavos),0) total, COALESCE(sum(vatable_sales_centavos),0) vatable, COALESCE(sum(vat_amount_centavos),0) vat,
+            COALESCE(sum(vat_exempt_sales_centavos),0) exempt, COALESCE(sum(zero_rated_sales_centavos),0) zero, COALESCE(sum(discount_total_centavos),0) discount
+     FROM refunds r WHERE ${inRangeR}`, args)).rows[0];
+  const rfm = await pool.query(`SELECT r.method, sum(r.total_centavos) amt FROM refunds r WHERE ${inRangeR} GROUP BY r.method ORDER BY r.method`, args);
+  const rfd = await pool.query(
+    `SELECT (r.created_at AT TIME ZONE 'Asia/Manila')::date::text d, sum(r.total_centavos) amt FROM refunds r WHERE ${inRangeR} GROUP BY 1`, args);
+  const refundByDate = new Map(rfd.rows.map((r) => [r.d as string, n(r.amt)]));
+
   const byDate = new Map(days.rows.map((r) => [r.d as string, r]));
-  const byDay: { date: string; salesCount: number; netSales: number; voided: number }[] = [];
+  const byDay: { date: string; salesCount: number; netSales: number; voided: number; refunds: number }[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const r = byDate.get(d);
-    byDay.push({ date: d, salesCount: r ? n(r.n) : 0, netSales: r ? n(r.net) : 0, voided: r ? n(r.v) : 0 });
+    byDay.push({ date: d, salesCount: r ? n(r.n) : 0, netSales: r ? n(r.net) : 0, voided: r ? n(r.v) : 0, refunds: refundByDate.get(d) ?? 0 });
   }
 
   return {
@@ -98,6 +111,12 @@ export async function rangeReport(pool: Pool, tenantId: string, from: string, to
     discounts: Object.fromEntries(disc.rows.map((r) => [r.kind, n(r.amt)])) as Record<string, number>,
     discountTotal: n(t.discount),
     netSales: n(t.total),
+    refunds: {
+      count: n(rf.n), total: n(rf.total), vatableSales: n(rf.vatable), vatAmount: n(rf.vat), vatExemptSales: n(rf.exempt),
+      zeroRatedSales: n(rf.zero), discount: n(rf.discount),
+      byMethod: Object.fromEntries(rfm.rows.map((r) => [r.method, n(r.amt)])) as Record<string, number>,
+    },
+    netAfterRefunds: n(t.total) - n(rf.total),
     payments: Object.fromEntries(pays.rows.map((r) => [r.method, n(r.amt)])) as Record<string, number>,
     voided: { count: n(voided.n), total: n(voided.total) },
     terminals: terms.rows.map((r) => ({ name: r.name as string, firstInvoice: n(r.first), lastInvoice: n(r.last), issued: n(r.issued) })),

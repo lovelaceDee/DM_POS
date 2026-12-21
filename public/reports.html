@@ -64,18 +64,23 @@ function draw(r){
     ${row('Gross sales',peso(r.grossSales))}
     ${Object.entries(r.discounts).map(([k,v])=>row('Less: '+esc(k.toUpperCase())+' discount','−'+peso(v))).join('')}
     ${row('Net sales',peso(r.netSales),'b')}</div>`;
+  if(r.refunds&&r.refunds.count>0){const f=r.refunds;
+    h+=`<div class="card"><b>Refunds</b>${row(f.count+' refund'+(f.count===1?'':'s'),'−'+peso(f.total))}
+      ${r.vat?row('VAT returned',peso(f.vatAmount)):''}
+      ${Object.entries(f.byMethod).map(([k,v])=>row('Paid back by '+esc(k.toUpperCase()),peso(v))).join('')}
+      ${row('Net sales after refunds',peso(r.netAfterRefunds),'b')}</div>`}
   h+=`<div class="card"><b>Payments</b>${Object.entries(r.payments).map(([k,v])=>row(esc(k.toUpperCase()),peso(v))).join('')||'<div class="mut">No payments</div>'}</div>`;
   h+=`<div class="card">${row('Voided sales',r.voided.count+' · '+peso(r.voided.total))}
     ${r.terminals.map(t=>row(esc(t.name)+' invoices','#'+t.firstInvoice+' to #'+t.lastInvoice+' ('+t.issued+' issued)')).join('')}</div>`;
-  if(r.days>1)h+=`<div class="card"><b>By day</b><table><thead><tr><th>Date</th><th class="num">Invoices</th><th class="num">Net sales</th></tr></thead><tbody>${
-    r.byDay.map(d=>`<tr><td>${esc(fmtDate(d.date))}</td><td class="num">${d.salesCount}</td><td class="num">${peso(d.netSales)}</td></tr>`).join('')}</tbody></table></div>`;
+  if(r.days>1)h+=`<div class="card"><b>By day</b><table><thead><tr><th>Date</th><th class="num">Invoices</th><th class="num">Net sales</th><th class="num">Refunds</th></tr></thead><tbody>${
+    r.byDay.map(d=>`<tr><td>${esc(fmtDate(d.date))}</td><td class="num">${d.salesCount}</td><td class="num">${peso(d.netSales)}</td><td class="num">${d.refunds?'−'+peso(d.refunds):''}</td></tr>`).join('')}</tbody></table></div>`;
   if(r.topProducts.length)h+=`<div class="card"><b>Top products</b> <span class="mut">(sales value before discounts)</span><table><thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Sales</th></tr></thead><tbody>${
     r.topProducts.map(p=>`<tr><td>${esc(p.name)}</td><td class="num">${p.qty}</td><td class="num">${peso(p.revenue)}</td></tr>`).join('')}</tbody></table></div>`;
   h+=`<div class="mut" style="margin:8px 0">${r.mode==='bir'?'<div class="draft">DRAFT REPORT — NOT A BIR X/Z READING</div>':''}Days run midnight to midnight, Philippine time. A sale that is voided later is removed from the day it was made, so reprinting an old report can give different numbers.</div>`;
   $('out').innerHTML=h;
   $('print').onclick=()=>window.print();
   $('csv').onclick=()=>{
-    const lines=['date,invoices,net_sales_php',...r.byDay.map(d=>d.date+','+d.salesCount+','+(d.netSales/100).toFixed(2)),'TOTAL,'+r.salesCount+','+(r.netSales/100).toFixed(2)];
+    const lines=['date,invoices,net_sales_php,refunds_php',...r.byDay.map(d=>d.date+','+d.salesCount+','+(d.netSales/100).toFixed(2)+','+((d.refunds||0)/100).toFixed(2)),'TOTAL,'+r.salesCount+','+(r.netSales/100).toFixed(2)+','+(((r.refunds&&r.refunds.total)||0)/100).toFixed(2)];
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'}));
     a.download='sales-'+r.from+'-to-'+r.to+'.csv';document.body.appendChild(a);a.click();a.remove();
   };
