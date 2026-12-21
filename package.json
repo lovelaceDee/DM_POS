@@ -7,7 +7,10 @@
     "test": "vitest run",
     "start": "tsx src/server.ts",
     "dev": "tsx watch src/server.ts",
-    "seed": "tsx scripts/seed.ts"
+    "seed": "tsx scripts/seed.ts",
+    "new-store": "tsx scripts/new-store.ts",
+    "list-stores": "tsx scripts/list-stores.ts",
+    "set-owner-pin": "tsx scripts/set-owner-pin.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
