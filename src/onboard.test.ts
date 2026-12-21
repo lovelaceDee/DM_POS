@@ -11,7 +11,15 @@ const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL ?? 'p
 afterAll(() => pool.end());
 const uniq = () => `OB-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const base = (o: Record<string, unknown> = {}) => ({ registeredName: uniq(), address: 'Davao City', mode: 'basic' as const, ownerName: 'Nena', ownerPin: '4821', ...o });
-const count = async (t: string) => Number((await pool.query(`SELECT count(*) c FROM ${t}`)).rows[0].c);
+// Other test files create stores at the same time in the same database, so never count everything:
+// look only at the one store name this test owns.
+const made = async (name: string) => {
+  const q = async (sql: string) => Number((await pool.query(sql, [name])).rows[0].c);
+  return { tenants: await q(`SELECT count(*) c FROM tenants WHERE lower(registered_name) = lower($1)`),
+    users: await q(`SELECT count(*) c FROM users WHERE tenant_id IN (SELECT id FROM tenants WHERE lower(registered_name) = lower($1))`),
+    terminals: await q(`SELECT count(*) c FROM terminals WHERE tenant_id IN (SELECT id FROM tenants WHERE lower(registered_name) = lower($1))`),
+    branches: await q(`SELECT count(*) c FROM branches WHERE tenant_id IN (SELECT id FROM tenants WHERE lower(registered_name) = lower($1))`) };
+};
 
 async function login(tenantId: string, userId: string, pin: string) {
   const app = Fastify(); registerAuth(app, pool);
@@ -40,21 +48,20 @@ describe('createStore', () => {
     await expect(createStore(pool, base({ mode: 'basic', tin: 'junk!' }))).rejects.toThrow(/TIN/);
   });
   it('refuses weak or malformed PINs and missing details, and creates nothing', async () => {
-    const before = [await count('tenants'), await count('users'), await count('terminals'), await count('branches')];
-    for (const pin of ['1111', '1234', '4321', '12', '123456789', 'abcd', '48 21']) await expect(createStore(pool, base({ ownerPin: pin }))).rejects.toThrow();
+    const name = uniq();
+    for (const pin of ['1111', '1234', '4321', '12', '123456789', 'abcd', '48 21']) await expect(createStore(pool, base({ registeredName: name, ownerPin: pin }))).rejects.toThrow();
+    await expect(createStore(pool, base({ registeredName: name, address: '' }))).rejects.toBeInstanceOf(ZodError);
+    await expect(createStore(pool, base({ registeredName: name, ownerName: '' }))).rejects.toBeInstanceOf(ZodError);
+    await expect(createStore(pool, base({ registeredName: name, mode: 'other' }) as any)).rejects.toBeInstanceOf(ZodError);
+    await expect(createStore(pool, base({ registeredName: name, surprise: 1 }) as any)).rejects.toBeInstanceOf(ZodError);
     await expect(createStore(pool, base({ registeredName: '  ' }))).rejects.toBeInstanceOf(ZodError);
-    await expect(createStore(pool, base({ address: '' }))).rejects.toBeInstanceOf(ZodError);
-    await expect(createStore(pool, base({ ownerName: '' }))).rejects.toBeInstanceOf(ZodError);
-    await expect(createStore(pool, base({ mode: 'other' }) as any)).rejects.toBeInstanceOf(ZodError);
-    await expect(createStore(pool, base({ surprise: 1 }) as any)).rejects.toBeInstanceOf(ZodError);
-    expect([await count('tenants'), await count('users'), await count('terminals'), await count('branches')]).toEqual(before);
+    expect(await made(name)).toEqual({ tenants: 0, users: 0, terminals: 0, branches: 0 });
   });
   it('refuses a duplicate store name (any letter case) and creates nothing extra', async () => {
     const name = uniq();
     await createStore(pool, base({ registeredName: name }));
-    const before = await count('tenants');
     await expect(createStore(pool, base({ registeredName: name.toLowerCase() }))).rejects.toThrow(/already exists/);
-    expect(await count('tenants')).toBe(before);
+    expect(await made(name)).toEqual({ tenants: 1, users: 1, terminals: 1, branches: 1 });
   });
   it('two onboardings of the same name at the same moment: exactly one wins', async () => {
     const name = uniq();
