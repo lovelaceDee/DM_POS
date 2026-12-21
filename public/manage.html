@@ -32,6 +32,10 @@ th{color:var(--mut);font-weight:600}.num{text-align:right}.off{opacity:.5}.low{c
   <div style="margin-top:10px"><button class="pri" id="save">Save product</button> <button id="cancel" style="display:none">Cancel edit</button></div>
   <div id="msg"></div>
 </div>
+<div class="card"><b>Import many products from a spreadsheet</b>
+  <div style="color:var(--mut);font-size:13px;margin:6px 0">Save your spreadsheet as <b>CSV UTF-8</b>. Needs <b>name</b> and <b>price</b> columns; optional: barcode, sku, unit, vat, stock, weighed. Existing products are matched by barcode (then SKU) and updated; stock is only added for new products. <a id="tpl" download="products-template.csv" href="#">Download a template</a></div>
+  <input id="csvfile" type="file" accept=".csv,text/csv">
+  <div id="imsg"></div><button class="pri" id="doimp" style="display:none;margin-top:8px">Import now</button></div>
 <input id="q" placeholder="Search name, barcode or SKU" style="margin-bottom:8px">
 <div class="card scroll"><table><thead><tr><th>Product</th><th>Barcode</th><th class="num">Price</th><th id="vh">VAT</th><th class="num">Stock</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
 </div>
@@ -90,5 +94,19 @@ $('rows').onclick=async e=>{
     if(b.dataset.a==='tog'){await api('/products/'+p.id,'PATCH',{active:!p.active});await load()}
   }catch(err){say(err.message,'bad')}
 };
+let csvText=null;
+$('tpl').href='data:text/csv;charset=utf-8,'+encodeURIComponent('name,price,barcode,sku,unit,vat,stock,weighed\nBread loaf,112.00,4800001,BRD-001,pc,vatable,50,no\nRice 1kg,56.00,4800002,RCE-001,pc,exempt,100,no\nPork (per kg),280.00,,PRK-001,kg,exempt,20,yes\n');
+async function runImport(commit){
+  const box=$('imsg');
+  try{
+    const r=await api('/products/import','POST',{csv:csvText,commit});
+    const s=r.rows+' rows: '+r.create+' new, '+r.update+' to update, '+r.unchanged+' unchanged';
+    if(r.errorCount){box.innerHTML='<div class="msg bad">'+esc(s)+'. Nothing was imported. Fix these '+r.errorCount+' problem(s)'+(r.errorCount>r.errors.length?' (first '+r.errors.length+' shown)':'')+' and choose the file again:<br>'+r.errors.map(x=>'Row '+x.row+': '+esc(x.message)).join('<br>')+'</div>';$('doimp').style.display='none'}
+    else if(commit){box.innerHTML='<div class="msg ok">Imported. '+esc(s)+'</div>';$('doimp').style.display='none';csvText=null;$('csvfile').value='';await load()}
+    else{box.innerHTML='<div class="msg ok">'+esc(s)+'. Nothing is saved until you click Import now.</div>';$('doimp').style.display=''}
+  }catch(err){box.innerHTML='<div class="msg bad">'+esc(err.message)+'</div>';$('doimp').style.display='none'}
+}
+$('csvfile').onchange=async e=>{const f=e.target.files[0];if(!f)return;csvText=await f.text();await runImport(false)};
+$('doimp').onclick=()=>runImport(true);
 load();
 </script></body></html>

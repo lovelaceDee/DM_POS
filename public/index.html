@@ -24,7 +24,7 @@ input,select{width:100%;padding:9px;border:1px solid var(--line);border-radius:8
 </style></head><body>
 <div id="who" style="padding:10px 16px 0;font-size:14px;color:var(--mut)"></div>
 <div class="app">
-  <div><h2>PRODUCTS</h2><div class="grid" id="grid"></div></div>
+  <div><input id="scan" autocomplete="off" placeholder="Scan a barcode here (the cursor stays in this box)" style="margin:0 0 4px"><div id="scanmsg" style="min-height:20px;font-size:14px;margin-bottom:8px"></div><h2>PRODUCTS</h2><div class="grid" id="grid"></div></div>
   <div class="cart">
     <h2>CURRENT SALE</h2>
     <div id="lines"></div>
@@ -98,5 +98,14 @@ $('charge').onclick=async()=>{
     quote=null;$('lines').innerHTML='';$('tot').innerHTML='';
   }catch(e){say(e.message,'bad');sync()}
 };
-init().then(refresh).catch(e=>say(e.message,'bad'));
+const scan=$('scan');
+function flash(t,ok){const m=$('scanmsg');m.textContent=t;m.style.color=ok?'var(--acc)':'var(--err)';clearTimeout(flash.t);flash.t=setTimeout(()=>m.textContent='',2500)}
+scan.onkeydown=e=>{
+  if(e.key!=='Enter')return;
+  const code=scan.value.trim();scan.value='';if(!code)return;
+  const p=products.find(x=>x.barcode===code);
+  if(p){add(p.id,1);flash('Added: '+p.name,true)}else flash('Barcode not found: '+code,false);
+};
+document.addEventListener('click',e=>{if(!e.target.closest('input,select,textarea,a'))scan.focus()});
+init().then(refresh).then(()=>scan.focus()).catch(e=>say(e.message,'bad'));
 </script></body></html>
