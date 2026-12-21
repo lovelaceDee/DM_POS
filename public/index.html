@@ -67,9 +67,19 @@ async function init(){
   const me=await api('/me');Object.assign(ctx,{tenantId:me.tenantId,terminalId:me.terminalId,cashierId:me.userId});
   $('who').innerHTML=me.name+' ('+me.role+') · '+(me.role!=='cashier'?'<a href="/reports" target="_blank">Reports</a> · <a href="/admin" target="_blank">Settings</a> · <a href="/team">Staff</a> · <a href="/refunds">Refunds</a> · <a href="/closing">Close day</a> · <a href="/manage">Products</a> · ':'')+'<a href="#" id="lo">Log out</a>';
   $('lo').onclick=async e=>{e.preventDefault();await fetch('/logout',{method:'POST'});location.href='/login'};
+  if(me.role!=='cashier')lowBanner();
   products=await api('/products?tenantId='+ctx.tenantId);
   $('grid').innerHTML=products.map(p=>`<button class="prod" data-id="${p.id}"><b>${esc(p.name)}</b><span>${unitPrice(p)}</span></button>`).join('');
   $('grid').onclick=e=>{const b=e.target.closest('.prod');if(b)pick(b.dataset.id)};
+}
+async function lowBanner(){
+  try{
+    const r=await fetch('/inventory/low');if(!r.ok)return;const j=await r.json();if(!j.count)return;
+    const a=document.createElement('a');a.href='/manage?low=1';
+    a.textContent='⚠ '+j.count+' product'+(j.count===1?'':'s')+' to re-order'+(j.outCount?' ('+j.outCount+' out of stock)':'')+'. See the list';
+    const d=document.createElement('div');d.id='lowbar';d.style.cssText='padding:8px 12px;margin:8px 0;border:1px solid #b54708;border-radius:8px;background:rgba(181,71,8,.12)';
+    d.appendChild(a);$('who').parentNode.insertBefore(d,$('who').nextSibling);
+  }catch(e){}
 }
 function add(id,d){const n=round3((cart.get(id)||0)+d);n<=0?cart.delete(id):cart.set(id,n);refresh()}
 function pick(id){const p=products.find(x=>x.id===id);if(!p)return;p.is_weighed?askWeight(id,false):add(id,1)}

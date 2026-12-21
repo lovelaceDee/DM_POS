@@ -19,6 +19,7 @@ export const NewProduct = z.object({
   unit: z.string().trim().min(1).max(12).default('pc'),
   isWeighed: z.boolean().default(false),
   initialStock: z.number().min(0).max(1_000_000).optional(),
+  reorderLevel: z.number().min(0).max(1_000_000).nullable().optional(),
 });
 export const EditProduct = z.object({
   name: z.string().trim().min(1).max(120).optional(),
@@ -28,6 +29,7 @@ export const EditProduct = z.object({
   unit: z.string().trim().min(1).max(12).optional(),
   isWeighed: z.boolean().optional(),
   active: z.boolean().optional(),
+  reorderLevel: z.number().min(0).max(1_000_000).nullable().optional(),
 });
 export const ReceiveStock = z.object({
   productId: z.string().uuid(), qty: z.number().positive().max(1_000_000), note: z.string().trim().max(200).optional(),
@@ -41,8 +43,17 @@ export type NewProduct = z.infer<typeof NewProduct>;
 export type EditProduct = z.infer<typeof EditProduct>;
 
 // ---------- helpers ----------
-const COLS = 'id, name, barcode, sku, price_centavos, vat_type, unit, is_weighed, active';
-const shape = (r: any) => ({ ...r, price_centavos: Number(r.price_centavos) });
+const COLS = 'id, name, barcode, sku, price_centavos, vat_type, unit, is_weighed, active, reorder_level';
+const lvl = (v: unknown) => (v == null ? null : Number(v));
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
+const shape = (r: any) => ({ ...r, price_centavos: Number(r.price_centavos), reorder_level: lvl(r.reorder_level) });
+
+// 'out' = nothing left, 'low' = at or below the reorder level, 'ok' otherwise. Only products with a reorder level set (and still active) are watched.
+export function stockStatus(active: boolean, stock: number, reorderLevel: number | null): 'ok' | 'low' | 'out' {
+  if (!active || reorderLevel == null) return 'ok';
+  if (stock <= 0) return 'out';
+  return stock <= reorderLevel ? 'low' : 'ok';
+}
 
 function mapDbError(e: any): never {
   if (e?.code === '23505') throw new SaleError('That barcode or SKU is already used by another product');
@@ -64,9 +75,10 @@ export async function createProduct(pool: Pool, tenantId: string, userId: string
   try {
     await client.query('BEGIN');
     const r = await client.query(
-      `INSERT INTO products (tenant_id, name, price_centavos, vat_type, barcode, sku, unit, is_weighed)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${COLS}`,
-      [tenantId, input.name, input.priceCentavos, input.vatType, input.barcode ?? null, input.sku ?? null, input.unit, input.isWeighed]);
+      `INSERT INTO products (tenant_id, name, price_centavos, vat_type, barcode, sku, unit, is_weighed, reorder_level)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING ${COLS}`,
+      [tenantId, input.name, input.priceCentavos, input.vatType, input.barcode ?? null, input.sku ?? null, input.unit, input.isWeighed,
+       input.reorderLevel == null ? null : round3(input.reorderLevel)]);
     const p = shape(r.rows[0]);
     if (input.initialStock && branchId) {
       await client.query(
@@ -81,7 +93,7 @@ export async function createProduct(pool: Pool, tenantId: string, userId: string
 
 const FIELD: Record<string, string> = {
   name: 'name', priceCentavos: 'price_centavos', vatType: 'vat_type', barcode: 'barcode',
-  sku: 'sku', unit: 'unit', isWeighed: 'is_weighed', active: 'active',
+  sku: 'sku', unit: 'unit', isWeighed: 'is_weighed', active: 'active', reorderLevel: 'reorder_level',
 };
 export async function updateProduct(pool: Pool, tenantId: string, userId: string, id: string, input: EditProduct) {
   const client = await pool.connect();
@@ -91,9 +103,10 @@ export async function updateProduct(pool: Pool, tenantId: string, userId: string
     if (!cur) throw new SaleError('Unknown product');
     const sets: string[] = [], vals: unknown[] = [], changes: Record<string, unknown> = {};
     for (const [k, col] of Object.entries(FIELD)) {
-      const v = (input as any)[k];
+      let v = (input as any)[k];
       if (v === undefined) continue;
-      const before = col === 'price_centavos' ? Number(cur[col]) : cur[col];
+      if (k === 'reorderLevel' && v !== null) v = round3(v);
+      const before = col === 'price_centavos' ? Number(cur[col]) : col === 'reorder_level' ? lvl(cur[col]) : cur[col];
       if (v === before) continue;
       vals.push(v); sets.push(`${col} = $${vals.length}`); changes[k] = { from: before, to: v };
     }
@@ -132,21 +145,34 @@ export async function inventory(pool: Pool, tenantId: string) {
   const branchId = await branchOf(pool, tenantId);
   const tax = await loadTenantTax(pool, tenantId);
   const r = await pool.query(
-    `SELECT p.id, p.name, p.barcode, p.sku, p.price_centavos, p.vat_type, p.unit, p.is_weighed, p.active,
+    `SELECT p.id, p.name, p.barcode, p.sku, p.price_centavos, p.vat_type, p.unit, p.is_weighed, p.active, p.reorder_level,
             COALESCE(SUM(m.qty_change), 0) AS stock
      FROM products p LEFT JOIN stock_movements m ON m.product_id = p.id AND m.branch_id = $2
      WHERE p.tenant_id = $1 GROUP BY p.id ORDER BY p.name`, [tenantId, branchId]);
-  return { vat: tax.taxable, products: r.rows.map((x) => ({ ...shape(x), stock: Number(x.stock) })) };
+  return { vat: tax.taxable, products: r.rows.map((x) => {
+    const stock = Number(x.stock), p = shape(x);
+    return { ...p, stock, status: stockStatus(p.active, stock, p.reorder_level) };
+  }) };
+}
+
+// Products that need re-ordering: out of stock first, then the lowest relative to their reorder level.
+export async function lowStock(pool: Pool, tenantId: string) {
+  const all = (await inventory(pool, tenantId)).products.filter((p) => p.status !== 'ok');
+  const ratio = (p: { stock: number; reorder_level: number | null }) => (p.reorder_level ? p.stock / p.reorder_level : 0);
+  all.sort((a, b) => (a.status === b.status ? ratio(a) - ratio(b) || a.name.localeCompare(b.name) : a.status === 'out' ? -1 : 1));
+  return { count: all.length, outCount: all.filter((p) => p.status === 'out').length,
+    items: all.slice(0, 100).map((p) => ({ id: p.id, name: p.name, unit: p.unit, stock: p.stock, reorderLevel: p.reorder_level, status: p.status })) };
 }
 
 // ---------- routes (managers and owners only; the page itself is public but its data is not) ----------
 export function registerProducts(app: FastifyInstance, pool: Pool) {
   PUBLIC.add('GET /manage');
-  for (const k of ['GET /inventory', 'POST /products', 'PATCH /products/:id', 'POST /stock/receive', 'POST /stock/adjust']) MANAGER_UP.add(k);
+  for (const k of ['GET /inventory', 'GET /inventory/low', 'POST /products', 'PATCH /products/:id', 'POST /stock/receive', 'POST /stock/adjust']) MANAGER_UP.add(k);
 
   app.get('/manage', async (_req, reply) =>
     reply.type('text/html').send(await readFile(new URL('../public/manage.html', import.meta.url), 'utf8')));
   app.get('/inventory', async (req) => inventory(pool, req.session!.tenantId));
+  app.get('/inventory/low', async (req) => lowStock(pool, req.session!.tenantId));
   app.post('/products', async (req) => createProduct(pool, req.session!.tenantId, req.session!.userId, NewProduct.parse(req.body)));
   app.patch('/products/:id', async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);

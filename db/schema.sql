@@ -265,3 +265,8 @@ CREATE TRIGGER day_closes_immutable BEFORE UPDATE OR DELETE ON day_closes FOR EA
 -- Time-range lookups for the close
 CREATE INDEX IF NOT EXISTS sales_terminal_time_idx ON sales (terminal_id, created_at);
 CREATE INDEX IF NOT EXISTS voids_time_idx ON voids (created_at);
+
+-- 004: low-stock warnings
+-- Low-stock warnings: optional per-product reorder level (NULL = do not track).
+ALTER TABLE products ADD COLUMN IF NOT EXISTS reorder_level numeric(12,3)
+  CHECK (reorder_level IS NULL OR reorder_level >= 0);

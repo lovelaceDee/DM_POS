@@ -53,11 +53,13 @@ const ALIASES: Record<string, string[]> = {
   vat: ['vat', 'vat type', 'vattype'],
   stock: ['stock', 'qty', 'quantity', 'starting stock'],
   weighed: ['weighed', 'by weight', 'sold by weight'],
+  reorder: ['reorder', 'reorder level', 'reorder at', 'min stock', 'minimum stock'],
 };
 
 interface Parsed {
   row: number; name: string; priceCentavos: number; barcode: string | null; sku: string | null;
   unit: string; vatType: 'vatable' | 'vat_exempt' | 'zero_rated'; isWeighed: boolean; stock: number;
+  reorder: number | null; reorderGiven: boolean;
   vatGiven: boolean; unitGiven: boolean; weighedGiven: boolean; // blank/missing columns never overwrite an existing product
 }
 
@@ -98,6 +100,9 @@ export async function importProducts(pool: Pool, tenantId: string, userId: strin
     if (price === null) { bad(`price "${get(r, 'price')}" is not a valid amount like 112 or 112.50`); ok = false; }
     if (vat === null) { bad(`vat "${get(r, 'vat')}" must be vatable, exempt or zero`); ok = false; }
     if (!Number.isFinite(stock) || stock < 0) { bad(`stock "${stockRaw}" must be 0 or more`); ok = false; }
+    const reorderRaw = get(r, 'reorder');
+    const reorder = reorderRaw === '' ? null : Number(reorderRaw);
+    if (reorder !== null && (!Number.isFinite(reorder) || reorder < 0 || reorder > 1_000_000)) { bad(`reorder level "${reorderRaw}" must be 0 or more`); ok = false; }
     if ((barcode && barcode.length > 60) || (sku && sku.length > 60)) { bad('barcode/SKU too long (max 60)'); ok = false; }
     if (unit.length > 12) { bad('unit too long (max 12)'); ok = false; }
     for (const [label, v] of [['barcode', barcode], ['SKU', sku]] as const) {
@@ -106,17 +111,18 @@ export async function importProducts(pool: Pool, tenantId: string, userId: strin
     if (barcode) { const p = seenBarcode.get(barcode); if (p) { bad(`barcode ${barcode} is repeated (also on row ${p})`); ok = false; } else seenBarcode.set(barcode, row); }
     if (sku) { const p = seenSku.get(sku); if (p) { bad(`SKU ${sku} is repeated (also on row ${p})`); ok = false; } else seenSku.set(sku, row); }
     if (ok) parsed.push({ row, name, priceCentavos: price!, barcode, sku, unit, vatType: vat!, isWeighed: yes(get(r, 'weighed')), stock,
+      reorder: reorder === null ? null : Math.round(reorder * 1000) / 1000, reorderGiven: reorderRaw !== '',
       vatGiven: get(r, 'vat') !== '', unitGiven: get(r, 'unit') !== '', weighedGiven: get(r, 'weighed') !== '' });
   });
 
   // match against existing products: barcode first, then SKU
   const ex = (await pool.query(
-    `SELECT id, name, barcode, sku, price_centavos, vat_type, unit, is_weighed FROM products WHERE tenant_id = $1`, [tenantId])).rows;
+    `SELECT id, name, barcode, sku, price_centavos, vat_type, unit, is_weighed, reorder_level FROM products WHERE tenant_id = $1`, [tenantId])).rows;
   const byBarcode = new Map(ex.filter((p) => p.barcode).map((p) => [p.barcode as string, p]));
   const bySku = new Map(ex.filter((p) => p.sku).map((p) => [p.sku as string, p]));
 
   const creates: Parsed[] = [];
-  const updates: { p: Parsed; id: string; next: { vat: string; unit: string; weighed: boolean }; changes: Record<string, { from: unknown; to: unknown }> }[] = [];
+  const updates: { p: Parsed; id: string; next: { vat: string; unit: string; weighed: boolean; reorder: number | null }; changes: Record<string, { from: unknown; to: unknown }> }[] = [];
   let unchanged = 0;
   for (const p of parsed) {
     const a = p.barcode ? byBarcode.get(p.barcode) : undefined;
@@ -127,10 +133,13 @@ export async function importProducts(pool: Pool, tenantId: string, userId: strin
     const changes: Record<string, { from: unknown; to: unknown }> = {};
     if (cur.name !== p.name) changes.name = { from: cur.name, to: p.name };
     if (Number(cur.price_centavos) !== p.priceCentavos) changes.priceCentavos = { from: Number(cur.price_centavos), to: p.priceCentavos };
-    const next = { vat: p.vatGiven ? p.vatType : cur.vat_type, unit: p.unitGiven ? p.unit : cur.unit, weighed: p.weighedGiven ? p.isWeighed : cur.is_weighed };
+    const nextReorder = p.reorderGiven ? p.reorder : (cur.reorder_level == null ? null : Number(cur.reorder_level));
+    const curReorder = cur.reorder_level == null ? null : Number(cur.reorder_level);
+    const next = { vat: p.vatGiven ? p.vatType : cur.vat_type, unit: p.unitGiven ? p.unit : cur.unit, weighed: p.weighedGiven ? p.isWeighed : cur.is_weighed, reorder: nextReorder };
     if (cur.vat_type !== next.vat) changes.vatType = { from: cur.vat_type, to: next.vat };
     if (cur.unit !== next.unit) changes.unit = { from: cur.unit, to: next.unit };
     if (cur.is_weighed !== next.weighed) changes.isWeighed = { from: cur.is_weighed, to: next.weighed };
+    if (curReorder !== nextReorder) changes.reorderLevel = { from: curReorder, to: nextReorder };
     if (Object.keys(changes).length) updates.push({ p, id: cur.id, next, changes }); else unchanged++;
   }
 
@@ -146,17 +155,17 @@ export async function importProducts(pool: Pool, tenantId: string, userId: strin
     await client.query('BEGIN');
     for (const c of creates) {
       const r = await client.query(
-        `INSERT INTO products (tenant_id, name, price_centavos, vat_type, barcode, sku, unit, is_weighed)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [tenantId, c.name, c.priceCentavos, c.vatType, c.barcode, c.sku, c.unit, c.isWeighed]);
+        `INSERT INTO products (tenant_id, name, price_centavos, vat_type, barcode, sku, unit, is_weighed, reorder_level)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        [tenantId, c.name, c.priceCentavos, c.vatType, c.barcode, c.sku, c.unit, c.isWeighed, c.reorder]);
       if (c.stock > 0) await client.query(
         `INSERT INTO stock_movements (tenant_id, branch_id, product_id, qty_change, reason, created_by) VALUES ($1,$2,$3,$4,'receive',$5)`,
         [tenantId, branchId, r.rows[0].id, c.stock, userId]);
     }
     for (const u of updates) {
       await client.query(
-        `UPDATE products SET name=$1, price_centavos=$2, vat_type=$3, unit=$4, is_weighed=$5 WHERE id=$6 AND tenant_id=$7`,
-        [u.p.name, u.p.priceCentavos, u.next.vat, u.next.unit, u.next.weighed, u.id, tenantId]);
+        `UPDATE products SET name=$1, price_centavos=$2, vat_type=$3, unit=$4, is_weighed=$5, reorder_level=$6 WHERE id=$7 AND tenant_id=$8`,
+        [u.p.name, u.p.priceCentavos, u.next.vat, u.next.unit, u.next.weighed, u.next.reorder, u.id, tenantId]);
     }
     await client.query(`INSERT INTO audit_log (tenant_id, user_id, action, detail) VALUES ($1,$2,'product.import',$3)`,
       [tenantId, userId, JSON.stringify({ rows: summary.rows, created: creates.length, updated: updates.length, unchanged,
