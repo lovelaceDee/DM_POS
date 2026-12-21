@@ -27,7 +27,7 @@ export function registerReceipt(app: FastifyInstance, pool: Pool) {
        WHERE s.id = $1`, [id])).rows[0];
     if (!s) return reply.code(404).type('text/plain').send('Not found');
 
-    const items = (await pool.query(`SELECT * FROM sale_items WHERE sale_id=$1`, [id])).rows;
+    const items = (await pool.query(`SELECT si.*, p.unit, p.is_weighed FROM sale_items si JOIN products p ON p.id = si.product_id WHERE si.sale_id=$1`, [id])).rows;
     const disc = (await pool.query(`SELECT * FROM sale_discounts WHERE sale_id=$1`, [id])).rows;
     const pays = (await pool.query(`SELECT * FROM payments WHERE sale_id=$1`, [id])).rows;
     const voided = (await pool.query(`SELECT 1 FROM voids WHERE sale_id=$1`, [id])).rowCount! > 0;
@@ -63,7 +63,7 @@ ${row('Date', esc(when))}
 ${row('Terminal', esc(s.terminal_name))}
 ${row('Cashier', esc(s.cashier_name))}
 <hr>
-${items.map((i: any) => `<div>${esc(i.name_snapshot)}</div>${row(`${Number(i.qty)} x ${peso(i.unit_price_centavos)}${mark(i.vat_type)}`, peso(i.line_total_centavos))}`).join('')}
+${items.map((i: any) => `<div>${esc(i.name_snapshot)}</div>${row(`${i.is_weighed ? Number(i.qty).toFixed(3) + ' ' + esc(i.unit) + ' x ' + peso(i.unit_price_centavos) + '/' + esc(i.unit) : Number(i.qty) + ' x ' + peso(i.unit_price_centavos)}${mark(i.vat_type)}`, peso(i.line_total_centavos))}`).join('')}
 <hr>
 ${showVat
   ? row('VATable Sales', peso(s.vatable_sales_centavos)) + row('VAT-Exempt Sales', peso(s.vat_exempt_sales_centavos)) +

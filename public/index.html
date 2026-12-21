@@ -21,10 +21,16 @@ input,select{width:100%;padding:9px;border:1px solid var(--line);border-radius:8
 .btn:disabled{opacity:.4;cursor:not-allowed}
 .msg{margin-top:10px;padding:10px;border-radius:8px;font-size:14px}.ok{background:rgba(11,107,79,.12)}.bad{background:rgba(180,35,24,.12);color:var(--err)}
 .hide{display:none}
+.wbox{background:var(--card);border:2px solid var(--acc);border-radius:10px;padding:12px;margin:0 0 10px}
+.wbox .btn{margin-top:8px}.wbox .ghost{margin-top:8px;width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
+.small{font-size:13px;color:var(--mut)}.link{border:0;background:none;color:var(--acc);cursor:pointer;font:inherit;padding:0 4px}
 </style></head><body>
 <div id="who" style="padding:10px 16px 0;font-size:14px;color:var(--mut)"></div>
 <div class="app">
-  <div><input id="scan" autocomplete="off" placeholder="Scan a barcode here (the cursor stays in this box)" style="margin:0 0 4px"><div id="scanmsg" style="min-height:20px;font-size:14px;margin-bottom:8px"></div><h2>PRODUCTS</h2><div class="grid" id="grid"></div></div>
+  <div><input id="scan" autocomplete="off" placeholder="Scan a barcode here (the cursor stays in this box)" style="margin:0 0 4px"><div id="scanmsg" style="min-height:20px;font-size:14px;margin-bottom:8px"></div><div id="wbox" class="wbox hide"><b id="wname"></b> <span class="small" id="wprice"></span>
+    <input id="wval" type="number" step="0.001" min="0.001" inputmode="decimal" placeholder="Weight" style="margin-top:8px">
+    <div id="werr" style="color:var(--err);font-size:14px;min-height:18px"></div>
+    <button class="btn" id="wadd">Add to sale</button><button class="ghost" id="wcancel">Cancel</button></div><h2>PRODUCTS</h2><div class="grid" id="grid"></div></div>
   <div class="cart">
     <h2>CURRENT SALE</h2>
     <div id="lines"></div>
@@ -45,7 +51,10 @@ const q=new URLSearchParams(location.search);
 const ctx={tenantId:q.get('tenantId'),terminalId:q.get('terminalId'),cashierId:q.get('cashierId')};
 const peso=c=>'₱'+(c/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
 const $=id=>document.getElementById(id);
-let products=[],cart=new Map(),quote=null;
+let products=[],cart=new Map(),quote=null,weighing=null;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const round3=n=>Math.round(n*1000)/1000;
+const unitPrice=p=>peso(p.price_centavos)+(p.is_weighed?' / '+esc(p.unit):'');
 
 async function api(path,body){
   const r=await fetch(path,body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:undefined);
@@ -59,13 +68,35 @@ async function init(){
   $('who').innerHTML=me.name+' ('+me.role+') · '+(me.role!=='cashier'?'<a href="/reports" target="_blank">Reports</a> · <a href="/admin" target="_blank">Settings</a> · <a href="/manage">Products</a> · ':'')+'<a href="#" id="lo">Log out</a>';
   $('lo').onclick=async e=>{e.preventDefault();await fetch('/logout',{method:'POST'});location.href='/login'};
   products=await api('/products?tenantId='+ctx.tenantId);
-  $('grid').innerHTML=products.map(p=>`<button class="prod" data-id="${p.id}"><b>${p.name}</b><span>${peso(p.price_centavos)}</span></button>`).join('');
-  $('grid').onclick=e=>{const b=e.target.closest('.prod');if(b)add(b.dataset.id,1)};
+  $('grid').innerHTML=products.map(p=>`<button class="prod" data-id="${p.id}"><b>${esc(p.name)}</b><span>${unitPrice(p)}</span></button>`).join('');
+  $('grid').onclick=e=>{const b=e.target.closest('.prod');if(b)pick(b.dataset.id)};
 }
-function add(id,d){const n=(cart.get(id)||0)+d;n<=0?cart.delete(id):cart.set(id,n);refresh()}
+function add(id,d){const n=round3((cart.get(id)||0)+d);n<=0?cart.delete(id):cart.set(id,n);refresh()}
+function pick(id){const p=products.find(x=>x.id===id);if(!p)return;p.is_weighed?askWeight(id,false):add(id,1)}
+function askWeight(id,replace){
+  const p=products.find(x=>x.id===id);weighing={id,replace};
+  $('wname').textContent=p.name;$('wprice').textContent=unitPrice(p);
+  $('wval').placeholder='Weight in '+p.unit;$('wval').value=replace?cart.get(id):'';$('werr').textContent='';
+  $('wbox').classList.remove('hide');$('wval').focus();$('wval').select();
+}
+function closeWeight(){weighing=null;$('wbox').classList.add('hide');$('scan').focus()}
+function confirmWeight(){
+  if(!weighing)return;
+  const v=parseFloat($('wval').value);
+  if(!(v>0))return $('werr').textContent='Enter the weight';
+  if(Math.abs(v*1000-Math.round(v*1000))>1e-6)return $('werr').textContent='Use at most 3 decimals (for example 0.350)';
+  if(v>99999)return $('werr').textContent='That weight is too large';
+  const {id,replace}=weighing;const p=products.find(x=>x.id===id);
+  cart.set(id,round3(replace?v:(cart.get(id)||0)+v));
+  closeWeight();refresh();flash('Added: '+p.name+' '+v.toFixed(3)+' '+p.unit,true);
+}
+function drop(id){cart.delete(id);refresh()}
+$('wadd').onclick=confirmWeight;$('wcancel').onclick=closeWeight;
+$('wval').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();confirmWeight()}else if(e.key==='Escape')closeWeight()};
 async function refresh(){
   $('lines').innerHTML=[...cart].map(([id,n])=>{const p=products.find(x=>x.id===id);
-    return `<div class="row"><span>${p.name}</span><span class="qty"><button onclick="add('${id}',-1)">−</button> ${n} <button onclick="add('${id}',1)">+</button></span></div>`}).join('')||'<div class="row" style="color:var(--mut)">Tap a product to start</div>';
+    return p.is_weighed?`<div class="row"><span>${esc(p.name)}<br><span class="small">${n.toFixed(3)} ${esc(p.unit)} × ${unitPrice(p)}</span></span><span><button class="link" onclick="askWeight('${id}',true)">Edit</button><button class="link" onclick="drop('${id}')">✕</button></span></div>`:
+    `<div class="row"><span>${esc(p.name)}</span><span class="qty"><button onclick="add('${id}',-1)">−</button> ${n} <button onclick="add('${id}',1)">+</button></span></div>`}).join('')||'<div class="row" style="color:var(--mut)">Tap a product to start</div>';
   if(!cart.size){quote=null;$('tot').innerHTML='';sync();return}
   try{
     quote=await api('/quote',{tenantId:ctx.tenantId,seniorPwd:$('sp').checked,items:[...cart].map(([productId,qty])=>({productId,qty}))});
@@ -104,8 +135,8 @@ scan.onkeydown=e=>{
   if(e.key!=='Enter')return;
   const code=scan.value.trim();scan.value='';if(!code)return;
   const p=products.find(x=>x.barcode===code);
-  if(p){add(p.id,1);flash('Added: '+p.name,true)}else flash('Barcode not found: '+code,false);
+  if(p&&p.is_weighed){askWeight(p.id,false)}else if(p){add(p.id,1);flash('Added: '+p.name,true)}else flash('Barcode not found: '+code,false);
 };
-document.addEventListener('click',e=>{if(!e.target.closest('input,select,textarea,a'))scan.focus()});
+document.addEventListener('click',e=>{if(!weighing&&!e.target.closest('input,select,textarea,a'))scan.focus()});
 init().then(refresh).then(()=>scan.focus()).catch(e=>say(e.message,'bad'));
 </script></body></html>

@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import { readFile } from 'node:fs/promises';
 import { z, ZodError } from 'zod';
 import { pool } from './db.js';
-import { SaleInput, SaleError, createSale } from './sales.js';
+import { SaleInput, SaleError, createSale, checkQty } from './sales.js';
 import { registerReceipt } from "./receipt.js";
 import { registerVoids } from "./voids.js";
 import { registerReports } from "./reports.js";
@@ -29,7 +29,7 @@ app.get('/', async (_req, reply) => {
 app.get('/products', async (req) => {
   const { tenantId } = z.object({ tenantId: z.string().uuid() }).parse(req.query);
   const r = await pool.query(
-    `SELECT id, name, barcode, price_centavos, vat_type FROM products
+    `SELECT id, name, barcode, price_centavos, vat_type, unit, is_weighed FROM products
      WHERE tenant_id = $1 AND active ORDER BY name`, [tenantId]);
   return r.rows.map((p) => ({ ...p, price_centavos: Number(p.price_centavos) }));
 });
@@ -44,13 +44,14 @@ app.post('/quote', async (req) => {
   const input = QuoteInput.parse(req.body);
   const ids = [...new Set(input.items.map((i) => i.productId))];
   const r = await pool.query(
-    `SELECT id, name, price_centavos, vat_type FROM products
+    `SELECT id, name, price_centavos, vat_type, unit, is_weighed FROM products
      WHERE tenant_id = $1 AND active AND id = ANY($2)`, [input.tenantId, ids]);
   const byId = new Map(r.rows.map((p) => [p.id, p]));
   const tax = await loadTenantTax(pool, input.tenantId);
   const lines: CartLine[] = input.items.map((i) => {
     const p = byId.get(i.productId);
     if (!p) throw new SaleError(`Unknown product ${i.productId}`);
+    checkQty(p.name, i.qty, p.is_weighed, p.unit);
     return { name: p.name, qty: i.qty, unitPriceCentavos: Number(p.price_centavos),
              vatType: applyTaxMode(p.vat_type as VatType, tax.taxable), seniorPwdEligible: true };
   });

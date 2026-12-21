@@ -40,7 +40,10 @@ export function lineGross(line: CartLine): number {
   if (!Number.isInteger(line.unitPriceCentavos) || line.unitPriceCentavos < 0) {
     throw new Error('unitPriceCentavos must be a non-negative integer');
   }
-  return round(line.qty * line.unitPriceCentavos);
+  // Exact integer math: quantity in thousandths (0.350 kg = 350), half-up to the centavo.
+  const milli = Math.round(line.qty * 1000);
+  if (Math.abs(line.qty * 1000 - milli) > 1e-6) throw new Error('qty may have at most 3 decimals');
+  return Number((BigInt(milli) * BigInt(line.unitPriceCentavos) + BigInt(500)) / BigInt(1000));
 }
 
 export function computeSale(lines: CartLine[], opts: SaleOptions = {}): SaleTotals {

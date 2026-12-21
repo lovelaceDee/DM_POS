@@ -26,6 +26,17 @@ export type SaleInput = z.infer<typeof SaleInput>;
 
 export class SaleError extends Error {}
 
+// Piece items must be whole numbers. Weighed items may have up to 3 decimals (0.350 kg).
+export const MAX_QTY = 99_999;
+export function checkQty(name: string, qty: number, isWeighed: boolean, unit: string) {
+  if (!Number.isFinite(qty) || qty <= 0) throw new SaleError(`Quantity for ${name} must be more than zero`);
+  if (qty > MAX_QTY) throw new SaleError(`Quantity for ${name} is too large`);
+  if (isWeighed) {
+    if (Math.abs(qty * 1000 - Math.round(qty * 1000)) > 1e-6)
+      throw new SaleError(`${name} is sold by weight. Use at most 3 decimals (for example 0.350 ${unit})`);
+  } else if (!Number.isInteger(qty)) throw new SaleError(`${name} is sold by the piece. Quantity must be a whole number`);
+}
+
 export async function createSale(pool: Pool, input: SaleInput) {
   const client = await pool.connect();
   try {
@@ -51,7 +62,7 @@ export async function createSale(pool: Pool, input: SaleInput) {
     // Prices and VAT types ALWAYS come from the database, never from the client.
     const ids = [...new Set(input.items.map((i) => i.productId))];
     const prods = await client.query(
-      `SELECT id, name, price_centavos, vat_type FROM products
+      `SELECT id, name, price_centavos, vat_type, unit, is_weighed FROM products
        WHERE tenant_id = $1 AND active AND id = ANY($2)`,
       [input.tenantId, ids],
     );
@@ -61,6 +72,7 @@ export async function createSale(pool: Pool, input: SaleInput) {
     const lines: (CartLine & { productId: string })[] = input.items.map((i) => {
       const p = byId.get(i.productId);
       if (!p) throw new SaleError(`Unknown product ${i.productId}`);
+      checkQty(p.name, i.qty, p.is_weighed, p.unit);
       return {
         productId: i.productId,
         name: p.name,
