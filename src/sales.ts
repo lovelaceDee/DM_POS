@@ -99,8 +99,8 @@ export async function createSale(pool: Pool, input: SaleInput) {
     const sale = await client.query(
       `INSERT INTO sales (tenant_id, branch_id, terminal_id, cashier_id, invoice_no,
          vatable_sales_centavos, vat_exempt_sales_centavos, zero_rated_sales_centavos,
-         vat_amount_centavos, discount_total_centavos, total_centavos)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, created_at`,
+         vat_amount_centavos, discount_total_centavos, total_centavos, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, clock_timestamp()) RETURNING id, created_at`,
       [input.tenantId, branchId, input.terminalId, input.cashierId, invoiceNo,
        totals.vatableSales, totals.vatExemptSales, totals.zeroRatedSales,
        totals.vatAmount, totals.discountTotal, totals.total],

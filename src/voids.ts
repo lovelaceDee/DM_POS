@@ -20,7 +20,7 @@ export async function voidSale(pool: Pool, input: VoidInput) {
 
     // FOR UPDATE locks the sale, so two simultaneous voids cannot both succeed.
     const sale = await client.query(
-      `SELECT id, branch_id, status, invoice_no FROM sales
+      `SELECT id, branch_id, terminal_id, status, invoice_no FROM sales
        WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, [input.saleId, input.tenantId]);
     if (sale.rowCount === 0) throw new SaleError('Unknown sale');
     if (sale.rows[0].status === 'voided') throw new SaleError('Sale is already voided');
@@ -35,8 +35,10 @@ export async function voidSale(pool: Pool, input: VoidInput) {
       throw new SaleError('A void must be approved by a manager or owner');
     }
 
+    // Take the terminal lock so a void cannot slip into the middle of an end-of-day close, then stamp it at this moment.
+    await client.query(`SELECT 1 FROM terminals WHERE id = $1 FOR UPDATE`, [sale.rows[0].terminal_id]);
     await client.query(
-      `INSERT INTO voids (sale_id, approved_by, reason) VALUES ($1,$2,$3)`,
+      `INSERT INTO voids (sale_id, approved_by, reason, created_at) VALUES ($1,$2,$3, clock_timestamp())`,
       [input.saleId, input.approvedBy, input.reason]);
     await client.query(`UPDATE sales SET status = 'voided' WHERE id = $1`, [input.saleId]);
 

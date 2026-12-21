@@ -101,8 +101,8 @@ export async function refundSale(pool: Pool, rawInput: RefundInput, opts: { dryR
     const refundNo = Number(term.last_refund_no);
     const refundId = (await client.query(
       `INSERT INTO refunds (tenant_id, branch_id, terminal_id, sale_id, refund_no, approved_by, reason, method,
-         vatable_sales_centavos, vat_exempt_sales_centavos, zero_rated_sales_centavos, vat_amount_centavos, discount_total_centavos, total_centavos)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+         vatable_sales_centavos, vat_exempt_sales_centavos, zero_rated_sales_centavos, vat_amount_centavos, discount_total_centavos, total_centavos, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, clock_timestamp()) RETURNING id`,
       [input.tenantId, sale.branch_id, sale.terminal_id, input.saleId, refundNo, input.approvedBy, input.reason, input.method,
        sum.vatable, sum.exempt, sum.zero, sum.vat, sum.discount, total(sum)])).rows[0].id as string;
 

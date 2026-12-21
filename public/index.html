@@ -65,7 +65,7 @@ function say(text,cls){$('msg').innerHTML=text?`<div class="msg ${cls}">${text}<
 
 async function init(){
   const me=await api('/me');Object.assign(ctx,{tenantId:me.tenantId,terminalId:me.terminalId,cashierId:me.userId});
-  $('who').innerHTML=me.name+' ('+me.role+') · '+(me.role!=='cashier'?'<a href="/reports" target="_blank">Reports</a> · <a href="/admin" target="_blank">Settings</a> · <a href="/team">Staff</a> · <a href="/refunds">Refunds</a> · <a href="/manage">Products</a> · ':'')+'<a href="#" id="lo">Log out</a>';
+  $('who').innerHTML=me.name+' ('+me.role+') · '+(me.role!=='cashier'?'<a href="/reports" target="_blank">Reports</a> · <a href="/admin" target="_blank">Settings</a> · <a href="/team">Staff</a> · <a href="/refunds">Refunds</a> · <a href="/closing">Close day</a> · <a href="/manage">Products</a> · ':'')+'<a href="#" id="lo">Log out</a>';
   $('lo').onclick=async e=>{e.preventDefault();await fetch('/logout',{method:'POST'});location.href='/login'};
   products=await api('/products?tenantId='+ctx.tenantId);
   $('grid').innerHTML=products.map(p=>`<button class="prod" data-id="${p.id}"><b>${esc(p.name)}</b><span>${unitPrice(p)}</span></button>`).join('');

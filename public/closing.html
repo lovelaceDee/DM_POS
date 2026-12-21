@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Close the day</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c1f24;--mut:#667085;--line:#e3e6eb;--acc:#0b6b4f;--err:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--ink:#eef0f3;--mut:#9aa4b2;--line:#2c323a;--acc:#35c28f;--err:#f97066}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:720px;margin:0 auto;padding:16px}a{color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+input,select,textarea{padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;width:100%}
+button{padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
+.pri{background:var(--acc);color:#fff;border:0;font-weight:700}button:disabled{opacity:.5}
+.r{display:flex;justify-content:space-between;gap:8px;padding:3px 0}.big{font-weight:700;font-size:18px}
+.mut{color:var(--mut);font-size:13px}.ok{color:var(--acc)}.err{color:var(--err)}
+label{display:block;margin-top:10px;font-weight:600}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);font-size:14px}.num{text-align:right}
+</style></head><body><div class="wrap">
+<div><a href="/">← Cashier screen</a> &nbsp; <b>Close the day (cash count)</b></div>
+<div class="card"><label style="margin-top:0">Terminal</label><select id="term"></select>
+<div class="mut" id="period" style="margin-top:6px"></div></div>
+<div class="card" id="figs"></div>
+<div class="card" id="form">
+  <label style="margin-top:0">Cash counted in the drawer now (₱)</label><input id="counted" inputmode="decimal" placeholder="0.00">
+  <div id="diff" class="mut" style="margin-top:6px"></div>
+  <label>Cash you are leaving in the drawer for tomorrow (₱)</label><input id="left" inputmode="decimal" placeholder="0.00">
+  <label>Note <span class="mut">(required if the count is over or short)</span></label><textarea id="note" rows="2" maxlength="500"></textarea>
+  <div style="margin-top:12px"><button class="pri" id="close">Close the day</button></div>
+  <div id="msg" style="margin-top:8px"></div>
+</div>
+<div class="card"><b>Past closes</b><table id="hist"></table></div>
+<div class="mut">This is a store cash count. It is not a BIR X or Z reading.</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const peso=c=>'₱'+(c/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const say=(el,t,c)=>{el.textContent=t;el.className=c||'mut'};
+function h(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+const when=d=>new Date(d).toLocaleString('en-PH',{timeZone:'Asia/Manila'});
+async function api(method,url,body){
+  const r=await fetch(url,{method,headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(r.status===401){location.href='/login';return null}
+  let j={};try{j=await r.json()}catch{}
+  if(!r.ok)throw new Error(r.status===403?'Managers and owners only.':(j.error||'Something went wrong'));
+  return j;
+}
+// "1,234.50" -> 123450 centavos; null if not a valid peso amount
+function toCentavos(s){s=String(s).trim().replace(/,/g,'');if(!/^\d{1,9}(\.\d{1,2})?$/.test(s))return null;const[a,b='']=s.split('.');return Number(a)*100+Number((b+'00').slice(0,2))}
+let cur=null;
+function row(label,val,cls){const d=h('div','r');d.appendChild(h('span',null,label));d.appendChild(h('span',cls||null,val));return d}
+async function load(){
+  const tid=$('term').value;
+  try{
+    const p=await api('GET','/closing/preview'+(tid?'?terminalId='+encodeURIComponent(tid):''));
+    if(!p)return;cur=p;
+    if(!$('term').options.length){p.terminals.forEach(t=>{const o=document.createElement('option');o.value=t.id;o.textContent=t.name;$('term').appendChild(o)});$('term').value=p.terminal.id}
+    say($('period'),'Close #'+p.closeNo+' covers '+(p.periodStart?when(p.periodStart):'the very first sale')+' to now.');
+    const f=$('figs');f.textContent='';
+    f.appendChild(row('Cash in drawer at the start',peso(p.openingFloat)));
+    f.appendChild(row('+ Cash sales (after change)',peso(p.cashSales)));
+    f.appendChild(row('− Cash returned for voided sales',peso(p.cashVoided)));
+    f.appendChild(row('− Cash refunds',peso(p.cashRefunds)));
+    f.appendChild(row('Cash that should be in the drawer',peso(p.expectedCash),'big'));
+    const s=p.summary;f.appendChild(h('div','mut','Sales in this period: '+s.salesCount+' · total '+peso(s.netSales)+(s.voidCount?' · '+s.voidCount+' voided':'')+(s.refundCount?' · '+s.refundCount+' refunds':'')));
+    await hist();showDiff();
+  }catch(e){say($('msg'),e.message,'err')}
+}
+async function hist(){
+  const t=$('hist');t.textContent='';
+  const rows=await api('GET','/closing/history?terminalId='+encodeURIComponent($('term').value));
+  if(!rows||!rows.length){const tr=t.insertRow();tr.insertCell().textContent='No closes yet.';return}
+  rows.forEach(r=>{const tr=t.insertRow();
+    const a=document.createElement('a');a.href='/closing/'+r.id;a.target='_blank';a.textContent='#'+r.closeNo;tr.insertCell().appendChild(a);
+    tr.insertCell().textContent=when(r.closedAt);
+    const c=tr.insertCell();c.className='num';c.textContent=peso(r.counted);
+    const d=tr.insertCell();d.className='num'+(r.difference?' err':'');d.textContent=r.difference?(r.difference>0?'over ':'short ')+peso(Math.abs(r.difference)):'exact';})
+}
+function showDiff(){
+  const c=toCentavos($('counted').value);
+  if(c===null||!cur){say($('diff'),'');return}
+  const d=c-cur.expectedCash;
+  say($('diff'),d===0?'Exact. The count matches.':(d>0?'Over by ':'Short by ')+peso(Math.abs(d)),d===0?'ok':'err');
+}
+$('counted').addEventListener('input',showDiff);
+$('term').addEventListener('change',()=>{$('msg').textContent='';load()});
+$('close').addEventListener('click',async()=>{
+  const c=toCentavos($('counted').value),l=toCentavos($('left').value===''?'0':$('left').value);
+  if(c===null)return say($('msg'),'Enter the cash you counted, like 5230.50.','err');
+  if(l===null)return say($('msg'),'Enter the cash you are leaving, like 1000 (or 0).','err');
+  if(l>c)return say($('msg'),'You cannot leave more than you counted.','err');
+  const diff=c-cur.expectedCash;
+  if(diff!==0&&!$('note').value.trim())return say($('msg'),'The count is '+(diff>0?'over':'short')+' by '+peso(Math.abs(diff))+'. Please write a note.','err');
+  $('close').disabled=true;
+  try{
+    const r=await api('POST','/closing',{terminalId:$('term').value,countedCashCentavos:c,leftInDrawerCentavos:l,note:$('note').value.trim()||undefined});
+    if(!r)return;
+    $('counted').value='';$('left').value='';$('note').value='';
+    await load();
+    const m=$('msg');m.textContent='';m.className='ok';m.appendChild(document.createTextNode('Day closed. '));
+    const a=document.createElement('a');a.href='/closing/'+r.closeId;a.target='_blank';a.textContent='Open the printout';m.appendChild(a);
+  }catch(e){say($('msg'),e.message,'err')}
+  finally{$('close').disabled=false}
+});
+load();
+</script></body></html>
