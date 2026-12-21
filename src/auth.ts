@@ -81,6 +81,10 @@ export function registerAuth(app: FastifyInstance, pool: Pool) {
 
     const s = verifyToken(cookieToken(req));
     if (!s) return reply.code(401).send({ error: 'Please log in' });
+    // Check the database on every request: a deactivated person is logged out at once and a changed role applies at once.
+    const live = (await pool.query(`SELECT name, role FROM users WHERE id = $1 AND tenant_id = $2 AND active`, [s.userId, s.tenantId])).rows[0];
+    if (!live) return reply.code(401).send({ error: 'Please log in' });
+    s.role = live.role; s.name = live.name;
     if (MANAGER_UP.has(key) && s.role === 'cashier') return reply.code(403).send({ error: 'Manager access required' });
     if (!ANY_ROLE.has(key) && !MANAGER_UP.has(key)) return reply.code(403).send({ error: 'Not allowed' });
     req.session = s;

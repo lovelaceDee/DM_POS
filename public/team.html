@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Staff</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c1f24;--mut:#667085;--line:#e3e6eb;--acc:#0b6b4f;--err:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--ink:#eef0f3;--mut:#9aa4b2;--line:#2c323a;--acc:#35c28f;--err:#f97066}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:760px;margin:0 auto;padding:16px}a{color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+label{display:block;margin:10px 0 4px;color:var(--mut);font-size:13px}
+input,select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+.f{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+button{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
+.pri{background:var(--acc);color:#fff;border:0;font-weight:700}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.row:first-child{border-top:0}.off{opacity:.55}.tag{font-size:12px;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-left:6px}
+.acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.acts select{width:auto}
+.mut{color:var(--mut);font-size:13px}.ok{color:var(--acc)}.err{color:var(--err)}.hide{display:none}
+</style></head><body><div class="wrap">
+<div><a href="/">← Cashier screen</a> &nbsp; <b>Staff</b></div>
+<div id="msg"></div>
+<div id="main" class="hide">
+  <div class="card"><b>Add a staff member</b>
+    <div class="f">
+      <div><label>Name (shown on the login screen)</label><input id="nname" autocomplete="off"></div>
+      <div><label>Role</label><select id="nrole"></select></div>
+      <div><label>PIN (4 to 8 digits)</label><input id="npin" type="password" inputmode="numeric" autocomplete="new-password"></div>
+    </div>
+    <div style="margin-top:12px"><button class="pri" id="add">Add</button> <span id="addmsg" class="mut"></span></div>
+    <div class="mut" style="margin-top:8px">Avoid easy PINs like 1111 or 1234. The PIN is never shown again; you can reset it any time.</div>
+  </div>
+  <div class="card hide" id="pinbox"><b id="pintitle"></b>
+    <label>New PIN</label><input id="pinval" type="password" inputmode="numeric" autocomplete="new-password">
+    <div style="margin-top:12px"><button class="pri" id="pinsave">Save PIN</button> <button id="pincancel">Cancel</button> <span id="pinmsg" class="mut"></span></div>
+  </div>
+  <div class="card" id="list"></div>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const say=(el,t,c)=>{el.textContent=t;el.className=c||'mut'};
+let data=null,pinFor=null;
+async function api(method,url,body){
+  const r=await fetch(url,{method,headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(r.status===401){location.href='/login';return null}
+  let j={};try{j=await r.json()}catch{}
+  if(!r.ok)throw new Error(r.status===403&&!j.error?'Managers and owners only.':(j.error||'Something went wrong'));
+  return j;
+}
+const label={owner:'Owner',manager:'Manager',cashier:'Cashier'};
+async function load(){
+  try{
+    data=await api('GET','/staff');if(!data)return;
+    $('main').classList.remove('hide');$('msg').textContent='';
+    const roles=data.myRole==='owner'?['cashier','manager','owner']:['cashier'];
+    $('nrole').textContent='';for(const r of roles){const o=document.createElement('option');o.value=r;o.textContent=label[r];$('nrole').appendChild(o)}
+    draw();
+  }catch(e){say($('msg'),e.message,'err');$('msg').style.margin='16px 0'}
+}
+function btn(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function draw(){
+  const box=$('list');box.textContent='';
+  for(const s of data.staff){
+    const row=document.createElement('div');row.className='row'+(s.active?'':' off');
+    const who=document.createElement('div');
+    const nm=document.createElement('b');nm.textContent=s.name;who.appendChild(nm);
+    const tag=document.createElement('span');tag.className='tag';tag.textContent=label[s.role]+(s.active?'':' · inactive')+(s.id===data.me?' · you':'');who.appendChild(tag);
+    row.appendChild(who);
+    const acts=document.createElement('div');acts.className='acts';
+    if(s.canManage||(s.id===data.me&&data.myRole==='owner')){
+      if(s.canManage&&data.myRole==='owner'){
+        const sel=document.createElement('select');
+        for(const r of ['cashier','manager','owner']){const o=document.createElement('option');o.value=r;o.textContent=label[r];if(r===s.role)o.selected=true;sel.appendChild(o)}
+        sel.onchange=()=>patch(s,{role:sel.value});acts.appendChild(sel);
+      }
+      acts.appendChild(btn('Reset PIN',()=>openPin(s)));
+    }
+    if(s.canManage)acts.appendChild(btn(s.active?'Deactivate':'Reactivate',()=>patch(s,{active:!s.active})));
+    row.appendChild(acts);box.appendChild(row);
+  }
+}
+async function patch(s,body){
+  try{await api('PATCH','/staff/'+s.id,body);say($('msg'),'Saved','ok');await load()}
+  catch(e){say($('msg'),e.message,'err');await load()}
+}
+function openPin(s){pinFor=s;$('pintitle').textContent='Reset PIN for '+s.name;$('pinval').value='';$('pinmsg').textContent='';$('pinbox').classList.remove('hide');$('pinval').focus()}
+$('pincancel').onclick=()=>{pinFor=null;$('pinbox').classList.add('hide')};
+$('pinsave').onclick=async()=>{
+  if(!pinFor)return;
+  try{await api('POST','/staff/'+pinFor.id+'/pin',{pin:$('pinval').value});say($('msg'),'PIN changed for '+pinFor.name,'ok');pinFor=null;$('pinval').value='';$('pinbox').classList.add('hide')}
+  catch(e){say($('pinmsg'),e.message,'err')}
+};
+$('add').onclick=async()=>{
+  try{await api('POST','/staff',{name:$('nname').value,role:$('nrole').value,pin:$('npin').value});
+    $('nname').value='';$('npin').value='';say($('addmsg'),'Added','ok');await load()}
+  catch(e){say($('addmsg'),e.message,'err')}
+};
+load();
+</script></body></html>
