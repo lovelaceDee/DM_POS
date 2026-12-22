@@ -9,8 +9,12 @@ export interface Session { userId: string; tenantId: string; role: Role; name: s
 declare module 'fastify' { interface FastifyRequest { session?: Session } }
 
 // Set POS_SECRET in production. Without it a random secret is used and everyone is logged out on restart.
+if (process.env.NODE_ENV === 'production' && (process.env.POS_SECRET ?? '').length < 16)
+  throw new Error('POS_SECRET must be set (at least 16 characters) when NODE_ENV=production. Generate one with: openssl rand -hex 32');
 const SECRET = process.env.POS_SECRET ?? randomBytes(32).toString('hex');
 const TTL_SECONDS = 12 * 3600;
+// The Secure cookie flag needs HTTPS. A store machine on plain HTTP over its own network sets POS_COOKIE_SECURE=false.
+const cookieSecure = () => (process.env.POS_COOKIE_SECURE ? process.env.POS_COOKIE_SECURE === 'true' : process.env.NODE_ENV === 'production');
 
 // ---------- PIN hashing (scrypt, random salt) ----------
 export function hashPin(pin: string): string {
@@ -70,7 +74,7 @@ function cookieToken(req: FastifyRequest): string | undefined {
   }
 }
 const setCookie = (value: string, maxAge: number) =>
-  `pos_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
+  `pos_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${cookieSecure() ? '; Secure' : ''}`;
 
 export function registerAuth(app: FastifyInstance, pool: Pool) {
   app.addHook('preHandler', async (req, reply) => {

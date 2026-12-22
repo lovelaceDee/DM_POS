@@ -16,11 +16,13 @@ import { registerAdmin } from './admin.js';
 import { registerStaff } from './staff.js';
 import { registerRefunds } from './refunds.js';
 import { registerDayClose } from './dayclose.js';
+import { registerHealth } from './health.js';
 
 const app = Fastify({ logger: true });
 registerAuth(app, pool);
 
-app.get('/health', async () => ({ ok: true }));
+const version = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version as string;
+registerHealth(app, pool, { version, backupDir: process.env.BACKUP_DIR });
 
 // Cashier screen (dev). Read on every request so edits show up on refresh.
 app.get('/', async (_req, reply) => {
@@ -81,4 +83,5 @@ app.setErrorHandler((err, _req, reply) => {
   return reply.code(500).send({ error: 'Server error' });
 });
 
-app.listen({ port: Number(process.env.PORT ?? 3000), host: '127.0.0.1' });
+// HOST defaults to this machine only. Set HOST=0.0.0.0 to let other devices on the store network connect.
+app.listen({ port: Number(process.env.PORT ?? 3000), host: process.env.HOST ?? '127.0.0.1' });

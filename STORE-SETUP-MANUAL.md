@@ -3,6 +3,8 @@
 How to set up a new business on your POS, give them their logins, and look after them afterwards.
 Written for you, the person who sells and installs the system. Every command was tested.
 
+**On a store machine** (the Docker install in `DEPLOY-GUIDE.md`), put `docker compose exec app` in front of every `npm run ...` command in this manual, for example `docker compose exec app npm run list-stores`.
+
 All commands are typed in Terminal, inside the `pos-core` folder:
 
 ```
@@ -169,6 +171,7 @@ npm run list-stores                                                             
 npm run set-owner-pin -- "<store name or ID>" "<person>" <new PIN>                           # reset one PIN
 npx tsx scripts/set-mode.ts "<store name>" basic|bir                                         # switch mode
 npm start                                                                                    # run the POS
+npm run migrate                                                                             # bring the database up to date (runs by itself on a store machine)
 npm test                                                                                     # run the checks (expect all to pass)
 ```
 
@@ -178,7 +181,7 @@ npm test                                                                        
 
 - **One terminal per store.** The system always uses a store's first terminal. Multi-terminal stores (several tills) are not supported yet.
 - **No automatic sign-up or billing.** You create stores by hand with the command above and track payments yourself.
-- **Runs on your Mac only.** To serve real customers it needs hosting with daily backups and HTTPS. Do **not** run a customer's real business on a laptop with no backup.
+- **Machine and backups are your job.** Real customers need the system on a proper store machine with nightly backups and an offsite copy. Follow `DEPLOY-GUIDE.md`. Do **not** run a customer's real business from a laptop with no backup. (The install steps in that guide are written but not yet tried on a real machine.)
 - **No receipt printer support yet.** The receipt page prints through the browser. Thermal 58/80 mm layout and cash-drawer support are still to do.
 - **Not BIR-certified.** BIR invoice fields, refund/credit-memo wording, X/Z readings, POS accreditation and e-invoicing rules all need your accountant or the BIR to confirm. Everything is marked DRAFT until then.
 - **No screen for voiding a sale yet.** Use Refunds for mistakes and returns.

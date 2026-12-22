@@ -3,3 +3,7 @@ node_modules
 .env.*
 *.log
 .DS_Store
+
+# Store machine files
+backups/
+!.env.example

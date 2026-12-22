@@ -1,0 +1,43 @@
+# Store machine setup: the database and the POS, both restarting by themselves after a power cut.
+# Used through COMPOSE_FILE in .env, so plain "docker compose ..." commands work. See DEPLOY-GUIDE.md.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pos
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the .env file}
+      POSTGRES_DB: pos
+      TZ: Asia/Manila
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pos -d pos"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+    # No "ports": the database is not reachable from outside this machine.
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://pos:${DB_PASSWORD}@db:5432/pos
+      POS_SECRET: ${POS_SECRET:?Set POS_SECRET in the .env file}
+      POS_COOKIE_SECURE: ${POS_COOKIE_SECURE:-false}
+      HOST: 0.0.0.0
+      PORT: "3000"
+      BACKUP_DIR: /backups
+    volumes:
+      - ./backups:/backups:ro
+    ports:
+      - "${POS_BIND:-127.0.0.1}:3000:3000"
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+volumes:
+  pgdata:
